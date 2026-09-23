@@ -1,0 +1,977 @@
+{
+  "AIC": {
+    "name": "Air India",
+    "iata": "AI",
+    "country": "India"
+  },
+  "AXB": {
+    "name": "Air India Express",
+    "iata": "IX",
+    "country": "India"
+  },
+  "IGO": {
+    "name": "IndiGo",
+    "iata": "6E",
+    "country": "India"
+  },
+  "SEJ": {
+    "name": "SpiceJet",
+    "iata": "SG",
+    "country": "India"
+  },
+  "VTI": {
+    "name": "Vistara",
+    "iata": "UK",
+    "country": "India"
+  },
+  "AKJ": {
+    "name": "Akasa Air",
+    "iata": "QP",
+    "country": "India"
+  },
+  "GOW": {
+    "name": "Go First",
+    "iata": "G8",
+    "country": "India"
+  },
+  "LLR": {
+    "name": "Alliance Air",
+    "iata": "9I",
+    "country": "India"
+  },
+  "FLG": {
+    "name": "FlyBig",
+    "iata": "S9",
+    "country": "India"
+  },
+  "SJY": {
+    "name": "Star Air",
+    "iata": "S5",
+    "country": "India"
+  },
+  "IAD": {
+    "name": "AIX Connect",
+    "iata": "I5",
+    "country": "India"
+  },
+  "UAE": {
+    "name": "Emirates",
+    "iata": "EK",
+    "country": "United Arab Emirates"
+  },
+  "ETD": {
+    "name": "Etihad Airways",
+    "iata": "EY",
+    "country": "United Arab Emirates"
+  },
+  "FDB": {
+    "name": "flydubai",
+    "iata": "FZ",
+    "country": "United Arab Emirates"
+  },
+  "ABY": {
+    "name": "Air Arabia",
+    "iata": "G9",
+    "country": "United Arab Emirates"
+  },
+  "QTR": {
+    "name": "Qatar Airways",
+    "iata": "QR",
+    "country": "Qatar"
+  },
+  "SVA": {
+    "name": "Saudia",
+    "iata": "SV",
+    "country": "Saudi Arabia"
+  },
+  "FAD": {
+    "name": "flyadeal",
+    "iata": "F3",
+    "country": "Saudi Arabia"
+  },
+  "KNE": {
+    "name": "flynas",
+    "iata": "XY",
+    "country": "Saudi Arabia"
+  },
+  "GFA": {
+    "name": "Gulf Air",
+    "iata": "GF",
+    "country": "Bahrain"
+  },
+  "OMA": {
+    "name": "Oman Air",
+    "iata": "WY",
+    "country": "Oman"
+  },
+  "KAC": {
+    "name": "Kuwait Airways",
+    "iata": "KU",
+    "country": "Kuwait"
+  },
+  "JZR": {
+    "name": "Jazeera Airways",
+    "iata": "J9",
+    "country": "Kuwait"
+  },
+  "RJA": {
+    "name": "Royal Jordanian",
+    "iata": "RJ",
+    "country": "Jordan"
+  },
+  "MEA": {
+    "name": "Middle East Airlines",
+    "iata": "ME",
+    "country": "Lebanon"
+  },
+  "MSR": {
+    "name": "EgyptAir",
+    "iata": "MS",
+    "country": "Egypt"
+  },
+  "ELY": {
+    "name": "El Al",
+    "iata": "LY",
+    "country": "Israel"
+  },
+  "THY": {
+    "name": "Turkish Airlines",
+    "iata": "TK",
+    "country": "Turkey"
+  },
+  "PGT": {
+    "name": "Pegasus Airlines",
+    "iata": "PC",
+    "country": "Turkey"
+  },
+  "SXS": {
+    "name": "SunExpress",
+    "iata": "XQ",
+    "country": "Turkey"
+  },
+  "BAW": {
+    "name": "British Airways",
+    "iata": "BA",
+    "country": "United Kingdom"
+  },
+  "EZY": {
+    "name": "easyJet",
+    "iata": "U2",
+    "country": "United Kingdom"
+  },
+  "EZS": {
+    "name": "easyJet Switzerland",
+    "iata": "DS",
+    "country": "Switzerland"
+  },
+  "EJU": {
+    "name": "easyJet Europe",
+    "iata": "EC",
+    "country": "Austria"
+  },
+  "VIR": {
+    "name": "Virgin Atlantic",
+    "iata": "VS",
+    "country": "United Kingdom"
+  },
+  "RYR": {
+    "name": "Ryanair",
+    "iata": "FR",
+    "country": "Ireland"
+  },
+  "RYS": {
+    "name": "Buzz (Ryanair)",
+    "iata": "RR",
+    "country": "Poland"
+  },
+  "MAY": {
+    "name": "Malta Air (Ryanair)",
+    "iata": "AL",
+    "country": "Malta"
+  },
+  "EIN": {
+    "name": "Aer Lingus",
+    "iata": "EI",
+    "country": "Ireland"
+  },
+  "DLH": {
+    "name": "Lufthansa",
+    "iata": "LH",
+    "country": "Germany"
+  },
+  "GEC": {
+    "name": "Lufthansa Cargo",
+    "iata": "LH",
+    "country": "Germany"
+  },
+  "CLH": {
+    "name": "Lufthansa CityLine",
+    "iata": "CL",
+    "country": "Germany"
+  },
+  "EWG": {
+    "name": "Eurowings",
+    "iata": "EW",
+    "country": "Germany"
+  },
+  "CFG": {
+    "name": "Condor",
+    "iata": "DE",
+    "country": "Germany"
+  },
+  "AFR": {
+    "name": "Air France",
+    "iata": "AF",
+    "country": "France"
+  },
+  "HOP": {
+    "name": "Air France Hop",
+    "iata": "A5",
+    "country": "France"
+  },
+  "TVF": {
+    "name": "Transavia France",
+    "iata": "TO",
+    "country": "France"
+  },
+  "TRA": {
+    "name": "Transavia",
+    "iata": "HV",
+    "country": "Netherlands"
+  },
+  "KLM": {
+    "name": "KLM Royal Dutch Airlines",
+    "iata": "KL",
+    "country": "Netherlands"
+  },
+  "KLC": {
+    "name": "KLM Cityhopper",
+    "iata": "WA",
+    "country": "Netherlands"
+  },
+  "IBE": {
+    "name": "Iberia",
+    "iata": "IB",
+    "country": "Spain"
+  },
+  "IBS": {
+    "name": "Iberia Express",
+    "iata": "I2",
+    "country": "Spain"
+  },
+  "ANE": {
+    "name": "Air Nostrum",
+    "iata": "YW",
+    "country": "Spain"
+  },
+  "VLG": {
+    "name": "Vueling Airlines",
+    "iata": "VY",
+    "country": "Spain"
+  },
+  "AEA": {
+    "name": "Air Europa",
+    "iata": "UX",
+    "country": "Spain"
+  },
+  "TAP": {
+    "name": "TAP Air Portugal",
+    "iata": "TP",
+    "country": "Portugal"
+  },
+  "ITY": {
+    "name": "ITA Airways",
+    "iata": "AZ",
+    "country": "Italy"
+  },
+  "NOS": {
+    "name": "Neos",
+    "iata": "NO",
+    "country": "Italy"
+  },
+  "SWR": {
+    "name": "Swiss International Air Lines",
+    "iata": "LX",
+    "country": "Switzerland"
+  },
+  "EDW": {
+    "name": "Edelweiss Air",
+    "iata": "WK",
+    "country": "Switzerland"
+  },
+  "AUA": {
+    "name": "Austrian Airlines",
+    "iata": "OS",
+    "country": "Austria"
+  },
+  "BEL": {
+    "name": "Brussels Airlines",
+    "iata": "SN",
+    "country": "Belgium"
+  },
+  "SAS": {
+    "name": "Scandinavian Airlines",
+    "iata": "SK",
+    "country": "Sweden/Norway/Denmark"
+  },
+  "NOZ": {
+    "name": "Norwegian Air Shuttle",
+    "iata": "DY",
+    "country": "Norway"
+  },
+  "FIN": {
+    "name": "Finnair",
+    "iata": "AY",
+    "country": "Finland"
+  },
+  "ICE": {
+    "name": "Icelandair",
+    "iata": "FI",
+    "country": "Iceland"
+  },
+  "WZZ": {
+    "name": "Wizz Air",
+    "iata": "W6",
+    "country": "Hungary"
+  },
+  "WUK": {
+    "name": "Wizz Air UK",
+    "iata": "W9",
+    "country": "United Kingdom"
+  },
+  "WAZ": {
+    "name": "Wizz Air Abu Dhabi",
+    "iata": "5W",
+    "country": "United Arab Emirates"
+  },
+  "LOT": {
+    "name": "LOT Polish Airlines",
+    "iata": "LO",
+    "country": "Poland"
+  },
+  "CSA": {
+    "name": "Czech Airlines",
+    "iata": "OK",
+    "country": "Czech Republic"
+  },
+  "TVS": {
+    "name": "Smartwings",
+    "iata": "QS",
+    "country": "Czech Republic"
+  },
+  "TAR": {
+    "name": "Tunisair",
+    "iata": "TU",
+    "country": "Tunisia"
+  },
+  "BGH": {
+    "name": "BH Air",
+    "iata": "8H",
+    "country": "Bulgaria"
+  },
+  "CRO": {
+    "name": "Croatia Airlines",
+    "iata": "OU",
+    "country": "Croatia"
+  },
+  "ASL": {
+    "name": "Air Serbia",
+    "iata": "JU",
+    "country": "Serbia"
+  },
+  "AEE": {
+    "name": "Aegean Airlines",
+    "iata": "A3",
+    "country": "Greece"
+  },
+  "OAL": {
+    "name": "Olympic Air",
+    "iata": "OA",
+    "country": "Greece"
+  },
+  "CYP": {
+    "name": "Cyprus Airways",
+    "iata": "CY",
+    "country": "Cyprus"
+  },
+  "AFL": {
+    "name": "Aeroflot",
+    "iata": "SU",
+    "country": "Russia"
+  },
+  "SBI": {
+    "name": "S7 Airlines",
+    "iata": "S7",
+    "country": "Russia"
+  },
+  "SDM": {
+    "name": "Rossiya Airlines",
+    "iata": "FV",
+    "country": "Russia"
+  },
+  "UTA": {
+    "name": "Utair",
+    "iata": "UT",
+    "country": "Russia"
+  },
+  "PBD": {
+    "name": "Pobeda",
+    "iata": "DP",
+    "country": "Russia"
+  },
+  "BPA": {
+    "name": "Airblue",
+    "iata": "PA",
+    "country": "Pakistan"
+  },
+  "AAL": {
+    "name": "American Airlines",
+    "iata": "AA",
+    "country": "United States"
+  },
+  "DAL": {
+    "name": "Delta Air Lines",
+    "iata": "DL",
+    "country": "United States"
+  },
+  "UAL": {
+    "name": "United Airlines",
+    "iata": "UA",
+    "country": "United States"
+  },
+  "SWA": {
+    "name": "Southwest Airlines",
+    "iata": "WN",
+    "country": "United States"
+  },
+  "JBU": {
+    "name": "JetBlue Airways",
+    "iata": "B6",
+    "country": "United States"
+  },
+  "ASA": {
+    "name": "Alaska Airlines",
+    "iata": "AS",
+    "country": "United States"
+  },
+  "FFT": {
+    "name": "Frontier Airlines",
+    "iata": "F9",
+    "country": "United States"
+  },
+  "NKS": {
+    "name": "Spirit Airlines",
+    "iata": "NK",
+    "country": "United States"
+  },
+  "AAY": {
+    "name": "Allegiant Air",
+    "iata": "G4",
+    "country": "United States"
+  },
+  "HAL": {
+    "name": "Hawaiian Airlines",
+    "iata": "HA",
+    "country": "United States"
+  },
+  "SKW": {
+    "name": "SkyWest Airlines",
+    "iata": "OO",
+    "country": "United States"
+  },
+  "RPA": {
+    "name": "Republic Airways",
+    "iata": "YX",
+    "country": "United States"
+  },
+  "ENY": {
+    "name": "Envoy Air",
+    "iata": "MQ",
+    "country": "United States"
+  },
+  "EDV": {
+    "name": "Endeavor Air",
+    "iata": "9E",
+    "country": "United States"
+  },
+  "PDT": {
+    "name": "Piedmont Airlines",
+    "iata": "PT",
+    "country": "United States"
+  },
+  "PSA": {
+    "name": "PSA Airlines",
+    "iata": "OH",
+    "country": "United States"
+  },
+  "FDX": {
+    "name": "FedEx Express",
+    "iata": "FX",
+    "country": "United States"
+  },
+  "UPS": {
+    "name": "UPS Airlines",
+    "iata": "5X",
+    "country": "United States"
+  },
+  "GTI": {
+    "name": "Atlas Air",
+    "iata": "5Y",
+    "country": "United States"
+  },
+  "ACA": {
+    "name": "Air Canada",
+    "iata": "AC",
+    "country": "Canada"
+  },
+  "ROU": {
+    "name": "Air Canada Rouge",
+    "iata": "RV",
+    "country": "Canada"
+  },
+  "WJA": {
+    "name": "WestJet",
+    "iata": "WS",
+    "country": "Canada"
+  },
+  "TSC": {
+    "name": "Air Transat",
+    "iata": "TS",
+    "country": "Canada"
+  },
+  "CJT": {
+    "name": "Cargojet Airways",
+    "iata": "W8",
+    "country": "Canada"
+  },
+  "AMX": {
+    "name": "Aeromexico",
+    "iata": "AM",
+    "country": "Mexico"
+  },
+  "VOI": {
+    "name": "Volaris",
+    "iata": "Y4",
+    "country": "Mexico"
+  },
+  "VIV": {
+    "name": "VivaAerobus",
+    "iata": "VB",
+    "country": "Mexico"
+  },
+  "SIA": {
+    "name": "Singapore Airlines",
+    "iata": "SQ",
+    "country": "Singapore"
+  },
+  "SLK": {
+    "name": "SilkAir",
+    "iata": "MI",
+    "country": "Singapore"
+  },
+  "TGW": {
+    "name": "Scoot",
+    "iata": "TR",
+    "country": "Singapore"
+  },
+  "MAS": {
+    "name": "Malaysia Airlines",
+    "iata": "MH",
+    "country": "Malaysia"
+  },
+  "AXM": {
+    "name": "AirAsia",
+    "iata": "AK",
+    "country": "Malaysia"
+  },
+  "MXD": {
+    "name": "Batik Air Malaysia",
+    "iata": "OD",
+    "country": "Malaysia"
+  },
+  "GIA": {
+    "name": "Garuda Indonesia",
+    "iata": "GA",
+    "country": "Indonesia"
+  },
+  "LNI": {
+    "name": "Lion Air",
+    "iata": "JT",
+    "country": "Indonesia"
+  },
+  "BTK": {
+    "name": "Batik Air",
+    "iata": "ID",
+    "country": "Indonesia"
+  },
+  "CTV": {
+    "name": "Citilink",
+    "iata": "QG",
+    "country": "Indonesia"
+  },
+  "THA": {
+    "name": "Thai Airways",
+    "iata": "TG",
+    "country": "Thailand"
+  },
+  "BKP": {
+    "name": "Bangkok Airways",
+    "iata": "PG",
+    "country": "Thailand"
+  },
+  "AIQ": {
+    "name": "Thai AirAsia",
+    "iata": "FD",
+    "country": "Thailand"
+  },
+  "HVN": {
+    "name": "Vietnam Airlines",
+    "iata": "VN",
+    "country": "Vietnam"
+  },
+  "VJC": {
+    "name": "VietJet Air",
+    "iata": "VJ",
+    "country": "Vietnam"
+  },
+  "BAV": {
+    "name": "Bamboo Airways",
+    "iata": "QH",
+    "country": "Vietnam"
+  },
+  "PAL": {
+    "name": "Philippine Airlines",
+    "iata": "PR",
+    "country": "Philippines"
+  },
+  "CEB": {
+    "name": "Cebu Pacific",
+    "iata": "5J",
+    "country": "Philippines"
+  },
+  "CPA": {
+    "name": "Cathay Pacific",
+    "iata": "CX",
+    "country": "Hong Kong"
+  },
+  "HDA": {
+    "name": "Cathay Dragon",
+    "iata": "KA",
+    "country": "Hong Kong"
+  },
+  "HKE": {
+    "name": "HK Express",
+    "iata": "UO",
+    "country": "Hong Kong"
+  },
+  "CRK": {
+    "name": "Hong Kong Airlines",
+    "iata": "HX",
+    "country": "Hong Kong"
+  },
+  "CCA": {
+    "name": "Air China",
+    "iata": "CA",
+    "country": "China"
+  },
+  "CES": {
+    "name": "China Eastern Airlines",
+    "iata": "MU",
+    "country": "China"
+  },
+  "CSN": {
+    "name": "China Southern Airlines",
+    "iata": "CZ",
+    "country": "China"
+  },
+  "CHH": {
+    "name": "Hainan Airlines",
+    "iata": "HU",
+    "country": "China"
+  },
+  "CXA": {
+    "name": "XiamenAir",
+    "iata": "MF",
+    "country": "China"
+  },
+  "CSC": {
+    "name": "Sichuan Airlines",
+    "iata": "3U",
+    "country": "China"
+  },
+  "CSZ": {
+    "name": "Shenzhen Airlines",
+    "iata": "ZH",
+    "country": "China"
+  },
+  "SHU": {
+    "name": "Spring Airlines",
+    "iata": "9C",
+    "country": "China"
+  },
+  "DKH": {
+    "name": "Juneyao Air",
+    "iata": "HO",
+    "country": "China"
+  },
+  "CAL": {
+    "name": "China Airlines",
+    "iata": "CI",
+    "country": "Taiwan"
+  },
+  "EVA": {
+    "name": "EVA Air",
+    "iata": "BR",
+    "country": "Taiwan"
+  },
+  "SJX": {
+    "name": "STARLUX Airlines",
+    "iata": "JX",
+    "country": "Taiwan"
+  },
+  "KAL": {
+    "name": "Korean Air",
+    "iata": "KE",
+    "country": "South Korea"
+  },
+  "AAR": {
+    "name": "Asiana Airlines",
+    "iata": "OZ",
+    "country": "South Korea"
+  },
+  "JJA": {
+    "name": "Jeju Air",
+    "iata": "7C",
+    "country": "South Korea"
+  },
+  "JNA": {
+    "name": "Jin Air",
+    "iata": "LJ",
+    "country": "South Korea"
+  },
+  "TWB": {
+    "name": "Tway Air",
+    "iata": "TW",
+    "country": "South Korea"
+  },
+  "JAL": {
+    "name": "Japan Airlines",
+    "iata": "JL",
+    "country": "Japan"
+  },
+  "ANA": {
+    "name": "All Nippon Airways",
+    "iata": "NH",
+    "country": "Japan"
+  },
+  "APJ": {
+    "name": "Peach Aviation",
+    "iata": "MM",
+    "country": "Japan"
+  },
+  "SNJ": {
+    "name": "Solaseed Air",
+    "iata": "6J",
+    "country": "Japan"
+  },
+  "SFJ": {
+    "name": "StarFlyer",
+    "iata": "7G",
+    "country": "Japan"
+  },
+  "SKY": {
+    "name": "Skymark Airlines",
+    "iata": "BC",
+    "country": "Japan"
+  },
+  "QFA": {
+    "name": "Qantas",
+    "iata": "QF",
+    "country": "Australia"
+  },
+  "QNZ": {
+    "name": "Jetconnect (Qantas)",
+    "iata": "QF",
+    "country": "New Zealand"
+  },
+  "JST": {
+    "name": "Jetstar",
+    "iata": "JQ",
+    "country": "Australia"
+  },
+  "VOZ": {
+    "name": "Virgin Australia",
+    "iata": "VA",
+    "country": "Australia"
+  },
+  "ANZ": {
+    "name": "Air New Zealand",
+    "iata": "NZ",
+    "country": "New Zealand"
+  },
+  "FJI": {
+    "name": "Fiji Airways",
+    "iata": "FJ",
+    "country": "Fiji"
+  },
+  "PIA": {
+    "name": "Pakistan International Airlines",
+    "iata": "PK",
+    "country": "Pakistan"
+  },
+  "SER": {
+    "name": "SereneAir",
+    "iata": "ER",
+    "country": "Pakistan"
+  },
+  "BBC": {
+    "name": "Biman Bangladesh Airlines",
+    "iata": "BG",
+    "country": "Bangladesh"
+  },
+  "UBG": {
+    "name": "US-Bangla Airlines",
+    "iata": "BS",
+    "country": "Bangladesh"
+  },
+  "ALK": {
+    "name": "SriLankan Airlines",
+    "iata": "UL",
+    "country": "Sri Lanka"
+  },
+  "FJW": {
+    "name": "FitsAir",
+    "iata": "8D",
+    "country": "Sri Lanka"
+  },
+  "RNA": {
+    "name": "Nepal Airlines",
+    "iata": "RA",
+    "country": "Nepal"
+  },
+  "HMY": {
+    "name": "Himalaya Airlines",
+    "iata": "H9",
+    "country": "Nepal"
+  },
+  "DRK": {
+    "name": "Drukair",
+    "iata": "KB",
+    "country": "Bhutan"
+  },
+  "MVB": {
+    "name": "Maldivian",
+    "iata": "Q2",
+    "country": "Maldives"
+  },
+  "LAN": {
+    "name": "LATAM Airlines",
+    "iata": "LA",
+    "country": "Chile"
+  },
+  "TAM": {
+    "name": "LATAM Brasil",
+    "iata": "JJ",
+    "country": "Brazil"
+  },
+  "LPE": {
+    "name": "LATAM Peru",
+    "iata": "LP",
+    "country": "Peru"
+  },
+  "GLO": {
+    "name": "Gol Transportes A\u00e9reos",
+    "iata": "G3",
+    "country": "Brazil"
+  },
+  "AZU": {
+    "name": "Azul Brazilian Airlines",
+    "iata": "AD",
+    "country": "Brazil"
+  },
+  "AVA": {
+    "name": "Avianca",
+    "iata": "AV",
+    "country": "Colombia"
+  },
+  "CMP": {
+    "name": "Copa Airlines",
+    "iata": "CM",
+    "country": "Panama"
+  },
+  "ARG": {
+    "name": "Aerol\u00edneas Argentinas",
+    "iata": "AR",
+    "country": "Argentina"
+  },
+  "SKX": {
+    "name": "Sky Airline",
+    "iata": "H2",
+    "country": "Chile"
+  },
+  "JAT": {
+    "name": "JetSMART",
+    "iata": "JA",
+    "country": "Chile"
+  },
+  "BWA": {
+    "name": "Caribbean Airlines",
+    "iata": "BW",
+    "country": "Trinidad and Tobago"
+  },
+  "ETH": {
+    "name": "Ethiopian Airlines",
+    "iata": "ET",
+    "country": "Ethiopia"
+  },
+  "KQA": {
+    "name": "Kenya Airways",
+    "iata": "KQ",
+    "country": "Kenya"
+  },
+  "SAA": {
+    "name": "South African Airways",
+    "iata": "SA",
+    "country": "South Africa"
+  },
+  "CAW": {
+    "name": "Kulula / Comair",
+    "iata": "MN",
+    "country": "South Africa"
+  },
+  "SFR": {
+    "name": "Safair",
+    "iata": "FA",
+    "country": "South Africa"
+  },
+  "RAM": {
+    "name": "Royal Air Maroc",
+    "iata": "AT",
+    "country": "Morocco"
+  },
+  "AHY": {
+    "name": "Air Algerie",
+    "iata": "AH",
+    "country": "Algeria"
+  },
+  "RWD": {
+    "name": "RwandAir",
+    "iata": "WB",
+    "country": "Rwanda"
+  },
+  "TCW": {
+    "name": "Air Tanzania",
+    "iata": "TC",
+    "country": "Tanzania"
+  },
+  "UGD": {
+    "name": "Uganda Airlines",
+    "iata": "UR",
+    "country": "Uganda"
+  },
+  "MAU": {
+    "name": "Air Mauritius",
+    "iata": "MK",
+    "country": "Mauritius"
+  }
+}
