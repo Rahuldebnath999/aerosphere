@@ -16,11 +16,16 @@ class ProviderManager {
   }
 
   getActiveProvider() {
-    // If ADS-B Exchange is explicitly configured and selected, use it
-    if (process.env.TELEMETRY_PROVIDER === 'adsbx' && this.adsbx.isConfigured()) {
-      return this.adsbx
+    const selected = (process.env.TELEMETRY_PROVIDER || 'opensky').toLowerCase().trim()
+
+    if (selected === 'adsbx') {
+      if (this.adsbx.isConfigured()) {
+        return this.adsbx
+      }
+      console.warn('[AeroSphere Provider] TELEMETRY_PROVIDER=adsbx requested, but ADSBX_API_KEY is not configured. Falling back to OpenSky Network.')
+      return this.opensky
     }
-    // Default to OpenSky
+
     return this.opensky
   }
 }

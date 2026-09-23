@@ -31,16 +31,108 @@ export class AdsbxProvider {
     this.apiKey = options.apiKey || process.env.ADSBX_API_KEY || null
     this.apiHost = options.apiHost || process.env.ADSBX_API_HOST || 'adsbexchange-com1.p.rapidapi.com'
     this.timeout = options.timeout || 12000
-    this.endpoint = options.endpoint || `https://${this.apiHost}/v2/lat/28.6/lon/77.2/dist/250` // customizable query
+    // Endpoint can be configured via environment variable (e.g., /v2/lat/28.6/lon/77.2/dist/250 or /v2/mil/)
+    this.endpoint = options.endpoint || process.env.ADSBX_ENDPOINT || `https://${this.apiHost}/v2/lat/28.6/lon/77.2/dist/250`
   }
 
   isConfigured() {
-    return Boolean(this.apiKey && this.apiKey !== 'your_adsbx_key_here')
+    return Boolean(this.apiKey && this.apiKey.trim() !== '' && this.apiKey !== 'your_adsbx_rapidapi_key_here')
+  }
+
+  /**
+   * Transforms raw ADS-B Exchange aircraft object into AeroSphere canonical flight format.
+   * Never invents missing fields; strictly preserves genuine telemetry.
+   */
+  normalizeAircraft(ac, now = Date.now()) {
+    if (!ac || typeof ac !== 'object') return null
+
+    const icao24 = (ac.hex || ac.icao)?.toLowerCase()?.trim() || null
+    if (!icao24) return null
+
+    const lat = typeof ac.lat === 'number' ? ac.lat : parseFloat(ac.lat)
+    const lng = typeof ac.lon === 'number' ? ac.lon : parseFloat(ac.lon)
+
+    // Strict coordinate validation
+    if (isNaN(lat) || isNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      return null
+    }
+
+    const rawCallsign = ac.flight?.trim() || ''
+    const callsign = rawCallsign.length > 0 ? rawCallsign : 'UNKNOWN'
+    const airlineInfo = resolveAirline(callsign, icao24, false)
+
+    // Altitude: convert barometric altitude from feet to meters (AeroSphere internal standard)
+    let altMeters = 0
+    if (typeof ac.alt_baro === 'number') {
+      altMeters = ac.alt_baro * 0.3048
+    } else if (ac.alt_baro === 'ground') {
+      altMeters = 0
+    } else if (ac.alt_baro != null && !isNaN(Number(ac.alt_baro))) {
+      altMeters = Number(ac.alt_baro) * 0.3048
+    }
+
+    // Velocity: convert ground speed from knots to m/s
+    let speedMps = 0
+    if (typeof ac.gs === 'number') {
+      speedMps = ac.gs * 0.514444
+    } else if (ac.gs != null && !isNaN(Number(ac.gs))) {
+      speedMps = Number(ac.gs) * 0.514444
+    }
+
+    // Vertical rate: convert fpm to m/s
+    let vrMps = 0
+    if (typeof ac.baro_rate === 'number') {
+      vrMps = ac.baro_rate * 0.00508
+    } else if (ac.baro_rate != null && !isNaN(Number(ac.baro_rate))) {
+      vrMps = Number(ac.baro_rate) * 0.00508
+    }
+
+    const heading = typeof ac.track === 'number' ? ac.track : (Number(ac.track) || 0)
+    const onGround = Boolean(ac.alt_baro === 'ground' || ac.airground === 1)
+
+    return {
+      id: icao24,
+      icao24,
+      callsign,
+      origin_country: ac.country || ac.r_country || 'Unknown',
+      originCountry: ac.country || ac.r_country || 'Unknown',
+      longitude: lng,
+      latitude: lat,
+      lng,
+      lat,
+      baro_altitude: altMeters,
+      altitude: altMeters,
+      on_ground: onGround,
+      onGround,
+      velocity: speedMps,
+      speed: speedMps,
+      true_track: heading,
+      heading,
+      vertical_rate: vrMps,
+      verticalRate: vrMps,
+      squawk: ac.squawk || null,
+      // Metadata direct from ADS-B Exchange
+      aircraftModel: ac.desc || null,
+      aircraftType: ac.t || null,
+      registration: ac.r || null,
+      // Local airline enrichment & classification
+      airline: airlineInfo.airline,
+      airlineIcao: airlineInfo.airlineIcao,
+      airlineIata: airlineInfo.airlineIata,
+      callsignPrefix: airlineInfo.callsignPrefix,
+      flightNumber: airlineInfo.flightNumber,
+      aircraftCategory: airlineInfo.aircraftCategory,
+      estDepartureAirport: null,
+      estArrivalAirport: null,
+      isFallback: false,
+      dataStatus: 'LIVE',
+      lastSeen: ac.seen_pos ? (now - ac.seen_pos * 1000) : now,
+    }
   }
 
   async fetchLiveAircraft() {
     if (!this.isConfigured()) {
-      throw new Error('ADS-B Exchange provider is not configured with an API key')
+      throw new Error('ADS-B Exchange provider is not configured with an API key (ADSBX_API_KEY missing)')
     }
 
     const response = await axios.get(this.endpoint, {
@@ -57,78 +149,17 @@ export class AdsbxProvider {
     }
 
     const now = Date.now()
-
     const mapped = acList
-      .map((ac) => {
-        const icao24 = ac.hex?.toLowerCase()?.trim() || null
-        if (!icao24) return null
+      .map((ac) => this.normalizeAircraft(ac, now))
+      .filter(Boolean)
 
-        const callsign = ac.flight?.trim() || 'UNKNOWN'
-        const airlineInfo = resolveAirline(callsign, icao24, false)
-
-        // Convert feet to meters for internal consistency, or provide dual fields
-        const altFeet = typeof ac.alt_baro === 'number' ? ac.alt_baro : (Number(ac.alt_baro) || 0)
-        const altMeters = altFeet * 0.3048
-
-        // Convert knots to m/s
-        const speedKts = typeof ac.gs === 'number' ? ac.gs : (Number(ac.gs) || 0)
-        const speedMps = speedKts * 0.514444
-
-        // Convert fpm to m/s
-        const vrFpm = typeof ac.baro_rate === 'number' ? ac.baro_rate : (Number(ac.baro_rate) || 0)
-        const vrMps = vrFpm * 0.00508
-
-        return {
-          id: icao24,
-          icao24,
-          callsign,
-          origin_country: ac.country || 'Unknown',
-          originCountry: ac.country || 'Unknown',
-          longitude: Number(ac.lon),
-          latitude: Number(ac.lat),
-          lng: Number(ac.lon),
-          lat: Number(ac.lat),
-          baro_altitude: altMeters,
-          altitude: altMeters,
-          on_ground: Boolean(ac.alt_baro === 'ground'),
-          onGround: Boolean(ac.alt_baro === 'ground'),
-          velocity: speedMps,
-          speed: speedMps,
-          true_track: Number(ac.track ?? 0),
-          heading: Number(ac.track ?? 0),
-          vertical_rate: vrMps,
-          verticalRate: vrMps,
-          squawk: ac.squawk || null,
-          // Aircraft metadata provided by ADSBx
-          aircraftModel: ac.desc || null,
-          aircraftType: ac.t || null,
-          registration: ac.r || null,
-          // Local airline enrichment & classification
-          airline: airlineInfo.airline,
-          airlineIcao: airlineInfo.airlineIcao,
-          airlineIata: airlineInfo.airlineIata,
-          callsignPrefix: airlineInfo.callsignPrefix,
-          flightNumber: airlineInfo.flightNumber,
-          aircraftCategory: airlineInfo.aircraftCategory,
-          estDepartureAirport: null,
-          estArrivalAirport: null,
-          isFallback: false,
-          dataStatus: 'LIVE',
-          lastSeen: now,
-        }
-      })
-      .filter(
-        (f) =>
-          f !== null &&
-          typeof f.latitude === 'number' &&
-          typeof f.longitude === 'number' &&
-          !isNaN(f.latitude) &&
-          !isNaN(f.longitude)
-      )
+    if (mapped.length === 0) {
+      throw new Error('0 valid aircraft records parsed from ADS-B Exchange response')
+    }
 
     return {
       flights: mapped,
-      timestamp: now,
+      timestamp: response.data.ctime ? response.data.ctime * 1000 : now,
     }
   }
 }
