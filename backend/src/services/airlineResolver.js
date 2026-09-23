@@ -115,13 +115,10 @@ export function resolveAirline(callsign, icao24 = null, isFallback = false) {
     }
   }
 
-  const cleaned = callsign.trim().toUpperCase()
-  const suffix = cleaned.slice(3)
-  let flightNumber = null
-
-  if (/^\d{1,4}$/.test(suffix)) {
-    flightNumber = airline.iata ? `${airline.iata} ${suffix}` : `${prefix} ${suffix}`
-  }
+  // Per AeroSphere Phase 5 strict non-fabrication policy:
+  // Do NOT construct commercial flight numbers merely by slicing string suffixes (e.g. AIC101 -> AI 101).
+  // Flight numbers must be null unless confirmed by an authoritative schedule/enrichment provider (e.g. AeroDataBox).
+  const flightNumber = null
 
   const category = classifyAircraft({ callsign, icao24, airlineIcao: prefix, isFallback })
 

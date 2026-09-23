@@ -775,18 +775,51 @@ export default function AeroGlobe({
               </>
             ) : (
               <>
+                {/* ── SECTION 1: LIVE TELEMETRY ──────────────────────────── */}
+                <div style={{ gridColumn: 'span 2', borderBottom: '1px solid rgba(0,212,255,0.15)', paddingBottom: 6, marginBottom: 2, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: 10, letterSpacing: 1.5, color: '#00D4FF', textTransform: 'uppercase', fontFamily: 'monospace' }}>Live Telemetry</span>
+                  <span style={{ fontSize: 9, padding: '2px 8px', borderRadius: 999, background: 'rgba(0,255,153,0.15)', color: '#00FF99', fontFamily: 'monospace' }}>
+                    SOURCE: {String(selectedFlight.provider || selectedFlight.source || 'OPENSKY').toUpperCase()}
+                  </span>
+                </div>
+
                 <Info title='Callsign'     value={selectedFlight.callsign} />
-                <Info title='Airline'      value={selectedFlight.airline || 'Unavailable'} color={selectedFlight.airline ? '#00FFD1' : 'rgba(255,255,255,0.45)'} />
-                <Info title='Flight No'    value={selectedFlight.flightNumber || 'Not provided'} />
-                <Info title='Category'     value={selectedFlight.aircraftCategory || 'Commercial'} color='#00D4FF' />
-                <Info title='Aircraft'     value={selectedFlight.aircraftModel || 'Not provided'} />
-                <Info title='Country'      value={selectedFlight.origin_country || selectedFlight.country} />
                 <Info title='ICAO24'       value={selectedFlight.icao24} />
-                <Info title='Altitude'     value={selectedFlight.altitude != null ? `${Math.round(selectedFlight.altitude).toLocaleString()} ft` : null} />
-                <Info title='Speed'        value={selectedFlight.speed != null ? `${Math.round(selectedFlight.speed)} km/h` : null} />
-                <Info title='Heading'      value={selectedFlight.heading != null ? `${Math.round(selectedFlight.heading)}°` : null} />
-                <Info title='Vertical'     value={selectedFlight.vertical_rate != null ? `${selectedFlight.vertical_rate > 0 ? '↑ ' : selectedFlight.vertical_rate < 0 ? '↓ ' : '→ '}${Math.abs(Math.round(selectedFlight.vertical_rate))} m/s` : null} />
+                <Info title='Altitude'     value={selectedFlight.altitude != null ? `${Math.round(selectedFlight.altitude).toLocaleString()} ft` : 'Unavailable'} />
+                <Info title='Speed'        value={selectedFlight.speed != null ? `${Math.round(selectedFlight.speed)} km/h` : 'Unavailable'} />
+                <Info title='Heading'      value={selectedFlight.heading != null ? `${Math.round(selectedFlight.heading)}°` : 'Unavailable'} />
+                <Info title='Vertical'     value={selectedFlight.vertical_rate != null ? `${selectedFlight.vertical_rate > 0 ? '↑ ' : selectedFlight.vertical_rate < 0 ? '↓ ' : '→ '}${Math.abs(Math.round(selectedFlight.vertical_rate))} m/s` : 'Unavailable'} />
+                <Info title='Squawk'       value={selectedFlight.squawk || 'Unavailable'} />
                 <Info title='Status'       value={selectedFlight.on_ground ? 'ON GROUND' : 'AIRBORNE'} color={selectedFlight.on_ground ? '#ffcc00' : '#00FF99'} />
+
+                {/* ── SECTION 2: ENRICHED METADATA ────────────────────────── */}
+                <div style={{ gridColumn: 'span 2', borderBottom: '1px solid rgba(0,212,255,0.15)', paddingBottom: 6, marginTop: 10, marginBottom: 2, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: 10, letterSpacing: 1.5, color: '#00D4FF', textTransform: 'uppercase', fontFamily: 'monospace' }}>Enriched Metadata</span>
+                  <span style={{ fontSize: 9, padding: '2px 8px', borderRadius: 999, background: selectedFlight.routeStatus === 'available' ? 'rgba(0,255,153,0.15)' : 'rgba(255,255,255,0.06)', color: selectedFlight.routeStatus === 'available' ? '#00FF99' : 'rgba(255,255,255,0.5)', fontFamily: 'monospace' }}>
+                    {selectedFlight.routeStatus === 'available' ? 'ENRICHMENT: VERIFIED' : 'ENRICHMENT: PENDING/NONE'}
+                  </span>
+                </div>
+
+                <Info title='Airline'      value={selectedFlight.airline || 'Unavailable'} color={selectedFlight.airline ? '#00FFD1' : 'rgba(255,255,255,0.45)'} />
+                <Info
+                  title='Flight No'
+                  value={selectedFlight.flightNumber || 'Unavailable'}
+                  color={selectedFlight.flightNumber ? '#00FF99' : 'rgba(255,255,255,0.45)'}
+                />
+                <Info title='Registration' value={selectedFlight.registration || 'Unavailable'} />
+                <Info title='Aircraft Type' value={selectedFlight.aircraftType || 'Unavailable'} />
+                <Info title='Aircraft Model' value={selectedFlight.aircraftModel || 'Unavailable'} />
+                <Info title='Country'      value={selectedFlight.origin_country || selectedFlight.country || 'Unavailable'} />
+                <Info title='Category'     value={selectedFlight.aircraftCategory || 'Commercial'} color='#00D4FF' />
+
+                {/* ── SECTION 3: ROUTE & SCHEDULE ─────────────────────────── */}
+                <div style={{ gridColumn: 'span 2', borderBottom: '1px solid rgba(0,212,255,0.15)', paddingBottom: 6, marginTop: 10, marginBottom: 2, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: 10, letterSpacing: 1.5, color: '#00D4FF', textTransform: 'uppercase', fontFamily: 'monospace' }}>Route & Schedule</span>
+                  <span style={{ fontSize: 9, padding: '2px 8px', borderRadius: 999, background: selectedFlight.routeStatus === 'available' ? 'rgba(0,255,153,0.15)' : 'rgba(255,107,53,0.15)', color: selectedFlight.routeStatus === 'available' ? '#00FF99' : '#FF6B35', fontFamily: 'monospace' }}>
+                    {selectedFlight.routeStatus === 'available' ? 'ROUTE VERIFIED' : 'ROUTE UNAVAILABLE'}
+                  </span>
+                </div>
+
                 <Info
                   title='Route'
                   value={
@@ -794,16 +827,16 @@ export default function AeroGlobe({
                       ? 'Fetching route…'
                       : selectedFlight.routeStatus === 'available'
                         ? `${selectedFlight.departureAirport?.iata || selectedFlight.departureAirport?.icao || 'Origin'} → ${selectedFlight.arrivalAirport?.iata || selectedFlight.arrivalAirport?.icao || 'Destination'}`
-                        : 'Route data unavailable'
+                        : 'Unavailable'
                   }
-                  color={selectedFlight.routeStatus === 'available' ? '#00FF99' : (selectedFlight.routeLoading ? '#00D4FF' : '#FF6B35')}
+                  color={selectedFlight.routeStatus === 'available' ? '#00FF99' : (selectedFlight.routeLoading ? '#00D4FF' : 'rgba(255,255,255,0.45)')}
                 />
                 <Info
                   title='Departure'
                   value={
                     selectedFlight.departureAirport
                       ? `${selectedFlight.departureAirport.name} (${selectedFlight.departureAirport.iata || selectedFlight.departureAirport.icao})`
-                      : (selectedFlight.origin || selectedFlight.departure || 'Not provided')
+                      : 'Unavailable'
                   }
                 />
                 <Info
@@ -811,14 +844,18 @@ export default function AeroGlobe({
                   value={
                     selectedFlight.arrivalAirport
                       ? `${selectedFlight.arrivalAirport.name} (${selectedFlight.arrivalAirport.iata || selectedFlight.arrivalAirport.icao})`
-                      : (selectedFlight.destination || selectedFlight.arrival || 'Not provided')
+                      : 'Unavailable'
                   }
                 />
-                {selectedFlight.scheduledDeparture && (
+                {selectedFlight.scheduledDeparture ? (
                   <Info title='Scheduled Dep' value={new Date(selectedFlight.scheduledDeparture).toUTCString().slice(17, 22) + ' UTC'} />
+                ) : (
+                  <Info title='Scheduled Dep' value='Unavailable' />
                 )}
-                {selectedFlight.scheduledArrival && (
+                {selectedFlight.scheduledArrival ? (
                   <Info title='Scheduled Arr' value={new Date(selectedFlight.scheduledArrival).toUTCString().slice(17, 22) + ' UTC'} />
+                ) : (
+                  <Info title='Scheduled Arr' value='Unavailable' />
                 )}
               </>
             )}

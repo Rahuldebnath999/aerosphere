@@ -215,7 +215,8 @@ export default function SearchBar({ flights, onSelect }) {
             ) : (
               <div className="flex flex-col items-center py-8 gap-3">
                 <Globe size={24} className="text-text-muted opacity-40" />
-                <p className="font-body text-sm text-text-muted">No aircraft matching "{query}"</p>
+                <p className="font-body text-sm text-text-muted">No verified live aircraft matching "{query}"</p>
+                <p className="font-mono text-[10px] text-text-muted opacity-60">AeroSphere displays active real-time aircraft only</p>
               </div>
             )}
           </motion.div>

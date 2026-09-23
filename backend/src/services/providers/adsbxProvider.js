@@ -111,22 +111,72 @@ export class AdsbxProvider {
       vertical_rate: vrMps,
       verticalRate: vrMps,
       squawk: ac.squawk || null,
+
       // Metadata direct from ADS-B Exchange
       aircraftModel: ac.desc || null,
       aircraftType: ac.t || null,
       registration: ac.r || null,
+
       // Local airline enrichment & classification
       airline: airlineInfo.airline,
       airlineIcao: airlineInfo.airlineIcao,
       airlineIata: airlineInfo.airlineIata,
       callsignPrefix: airlineInfo.callsignPrefix,
-      flightNumber: airlineInfo.flightNumber,
+      flightNumber: null, // Strictly null unless enriched by verified schedule
       aircraftCategory: airlineInfo.aircraftCategory,
+
       estDepartureAirport: null,
       estArrivalAirport: null,
       isFallback: false,
       dataStatus: 'LIVE',
+      provider: 'adsbx',
       lastSeen: ac.seen_pos ? (now - ac.seen_pos * 1000) : now,
+
+      // Canonical nested structure
+      identity: {
+        callsign,
+        flightNumber: null,
+        airline: airlineInfo.airline ? {
+          name: airlineInfo.airline,
+          icao: airlineInfo.airlineIcao,
+          iata: airlineInfo.airlineIata,
+        } : null,
+      },
+      aircraft: {
+        registration: ac.r || null,
+        icaoType: ac.t || null,
+        model: ac.desc || null,
+        category: airlineInfo.aircraftCategory,
+      },
+      position: {
+        lat,
+        lng,
+        altitudeFt: altFeet,
+        geoAltitudeFt: null,
+        onGround,
+      },
+      kinematics: {
+        groundSpeedKts: speedKts,
+        headingDeg: heading,
+        verticalRateFpm: vrFpm,
+        squawk: ac.squawk || null,
+      },
+      route: {
+        departure: null,
+        arrival: null,
+        scheduledDeparture: null,
+        scheduledArrival: null,
+        estimatedDeparture: null,
+        estimatedArrival: null,
+        progressPercent: null,
+        verified: false,
+      },
+      metadata: {
+        provider: 'adsbx',
+        timestamp: now,
+        dataStatus: 'LIVE',
+        isFallback: false,
+      },
     }
   }
 

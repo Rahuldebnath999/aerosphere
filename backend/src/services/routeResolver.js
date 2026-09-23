@@ -185,6 +185,8 @@ export async function resolveRoute(rawCallsign) {
     const arrData = normalizeAirportData(flightObj.arrival?.airport || flightObj.arrivalAirport)
 
     const aircraftModel = flightObj.aircraft?.model || flightObj.aircraftModel || null
+    const registration = flightObj.aircraft?.reg || flightObj.aircraft?.registration || flightObj.registration || null
+    const flightNumber = flightObj.number || flightObj.flightNumber || flightObj.callsignIata || null
     const scheduledDep = flightObj.departure?.scheduledTimeUtc || flightObj.scheduledDeparture || null
     const scheduledArr = flightObj.arrival?.scheduledTimeUtc || flightObj.scheduledArrival || null
 
@@ -203,6 +205,8 @@ export async function resolveRoute(rawCallsign) {
       departureAirport: depData,
       arrivalAirport: arrData,
       aircraftModel,
+      registration,
+      flightNumber,
       scheduledDeparture: scheduledDep,
       scheduledArrival: scheduledArr,
       dataSource: 'aerodatabox',

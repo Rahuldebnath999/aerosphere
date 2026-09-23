@@ -155,22 +155,35 @@ export function filterFlights(flights, query) {
     if (f.callsign && f.callsign.toLowerCase().replace(/\s+/g, '').includes(qClean)) return true
     if (f.icao24 && f.icao24.toLowerCase().includes(q)) return true
 
+    // Aircraft registration (e.g. VT-ALQ, N78003) & Type code (e.g. B77W, A320)
+    const reg = f.registration || f.aircraft?.registration
+    if (reg && reg.toLowerCase().replace(/[^a-z0-9]/g, '').includes(qClean.replace(/[^a-z0-9]/g, ''))) return true
+
+    const typeCode = f.aircraftType || f.aircraft?.icaoType
+    if (typeCode && typeCode.toLowerCase().includes(q)) return true
+
+    const modelDesc = f.aircraftModel || f.aircraft?.model
+    if (modelDesc && modelDesc.toLowerCase().includes(q)) return true
+
     // Airline information
     if (f.airline && f.airline.toLowerCase().includes(q)) return true
     if (f.airlineIata && f.airlineIata.toLowerCase().includes(q)) return true
     if (f.airlineIcao && f.airlineIcao.toLowerCase().includes(q)) return true
 
     // Flight number (handles "AI 101" or "AI101")
-    if (f.flightNumber) {
-      const fn = f.flightNumber.toLowerCase()
-      if (fn.includes(q) || fn.replace(/\s+/g, '').includes(qClean)) return true
+    const fn = f.flightNumber || f.identity?.flightNumber
+    if (fn) {
+      const fnLower = fn.toLowerCase()
+      if (fnLower.includes(q) || fnLower.replace(/\s+/g, '').includes(qClean)) return true
     }
 
-    // Origin / Destination codes if present
+    // Origin / Destination airport codes if verified
     if (f.departure && String(f.departure).toLowerCase().includes(q)) return true
     if (f.arrival && String(f.arrival).toLowerCase().includes(q)) return true
     if (f.departureAirport?.iata && f.departureAirport.iata.toLowerCase().includes(q)) return true
     if (f.arrivalAirport?.iata && f.arrivalAirport.iata.toLowerCase().includes(q)) return true
+    if (f.departureAirport?.icao && f.departureAirport.icao.toLowerCase().includes(q)) return true
+    if (f.arrivalAirport?.icao && f.arrivalAirport.icao.toLowerCase().includes(q)) return true
 
     // Country & Category
     const country = f.originCountry || f.origin_country || ''

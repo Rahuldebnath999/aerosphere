@@ -57,6 +57,18 @@ export function createFlightObject(flight) {
     arrival:   flight.estArrivalAirport   ?? flight.arrival   ?? null,
 
     aircraftCategory: flight.aircraftCategory ?? (flight.isFallback ? 'Commercial (Demo)' : 'Unknown'),
+    registration:     flight.registration     ?? flight.aircraft?.registration ?? null,
+    aircraftType:     flight.aircraftType     ?? flight.aircraft?.icaoType ?? null,
+    aircraftModel:    flight.aircraftModel    ?? flight.aircraft?.model ?? null,
+    provider:         flight.provider         ?? flight.source ?? 'opensky',
+
+    // Preserve canonical nested structure if available
+    identity:   flight.identity   || null,
+    aircraft:   flight.aircraft   || null,
+    position:   flight.position   || null,
+    kinematics: flight.kinematics || null,
+    route:      flight.route      || null,
+    metadata:   flight.metadata   || null,
 
     on_ground:  flight.on_ground  ?? flight.onGround  ?? false,
     isFallback: flight.isFallback ?? false,

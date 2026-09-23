@@ -29,6 +29,10 @@ function normalizeFlightFields(f) {
     trueTrack:     f.true_track      ?? f.trueTrack      ?? 0,
     verticalRate:  f.vertical_rate   ?? f.verticalRate   ?? 0,
     onGround:      f.on_ground       ?? f.onGround       ?? false,
+    registration:  f.registration    ?? f.aircraft?.registration ?? null,
+    aircraftType:  f.aircraftType    ?? f.aircraft?.icaoType ?? null,
+    aircraftModel: f.aircraftModel   ?? f.aircraft?.model ?? null,
+    provider:      f.provider        ?? 'opensky',
     // ── ensure isFallback is always present ──────────────────────────────
     isFallback:    f.isFallback      ?? false,
   }

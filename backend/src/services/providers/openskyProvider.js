@@ -47,7 +47,9 @@ export class OpenSkyProvider {
 
         const airlineInfo = resolveAirline(callsign, icao24, false)
 
+        // Construct canonical model alongside backward-compatible aliases
         return {
+          // Flat aliases for existing Three.js globe, HUD, and SearchBar compatibility
           id: icao24,
           icao24,
           callsign,
@@ -69,19 +71,70 @@ export class OpenSkyProvider {
           verticalRate: s[11] ?? 0,
           geo_altitude: s[13] ?? null,
           squawk: s[14] ?? null,
+
           // Local airline enrichment & classification
           airline: airlineInfo.airline,
           airlineIcao: airlineInfo.airlineIcao,
           airlineIata: airlineInfo.airlineIata,
           callsignPrefix: airlineInfo.callsignPrefix,
-          flightNumber: airlineInfo.flightNumber,
+          flightNumber: null, // Strictly null from live OpenSky states; populated only via genuine enrichment
           aircraftCategory: airlineInfo.aircraftCategory,
+          aircraftModel: null,
+          registration: null,
+
           // Telemetry and routing
           estDepartureAirport: null,
           estArrivalAirport: null,
           isFallback: false,
           dataStatus: 'LIVE',
+          provider: 'opensky',
           lastSeen: s[4] ? s[4] * 1000 : now,
+
+          // Canonical nested structure
+          identity: {
+            callsign,
+            flightNumber: null,
+            airline: airlineInfo.airline ? {
+              name: airlineInfo.airline,
+              icao: airlineInfo.airlineIcao,
+              iata: airlineInfo.airlineIata,
+            } : null,
+          },
+          aircraft: {
+            registration: null,
+            icaoType: null,
+            model: null,
+            category: airlineInfo.aircraftCategory,
+          },
+          position: {
+            lat: s[6],
+            lng: s[5],
+            altitudeFt: (s[7] ?? 0) * 3.28084,
+            geoAltitudeFt: s[13] != null ? s[13] * 3.28084 : null,
+            onGround: s[8] ?? false,
+          },
+          kinematics: {
+            groundSpeedKts: (s[9] ?? 0) * 1.94384,
+            headingDeg: s[10] ?? 0,
+            verticalRateFpm: (s[11] ?? 0) * 196.85,
+            squawk: s[14] ?? null,
+          },
+          route: {
+            departure: null,
+            arrival: null,
+            scheduledDeparture: null,
+            scheduledArrival: null,
+            estimatedDeparture: null,
+            estimatedArrival: null,
+            progressPercent: null,
+            verified: false,
+          },
+          metadata: {
+            provider: 'opensky',
+            timestamp: s[3] ? s[3] * 1000 : now,
+            dataStatus: 'LIVE',
+            isFallback: false,
+          },
         }
       })
       .filter(
