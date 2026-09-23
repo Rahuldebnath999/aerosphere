@@ -19,11 +19,8 @@ class ProviderManager {
     const selected = (process.env.TELEMETRY_PROVIDER || 'opensky').toLowerCase().trim()
 
     if (selected === 'adsbx') {
-      if (this.adsbx.isConfigured()) {
-        return this.adsbx
-      }
-      console.warn('[AeroSphere Provider] TELEMETRY_PROVIDER=adsbx requested, but ADSBX_API_KEY is not configured. Falling back to OpenSky Network.')
-      return this.opensky
+      // Strictly respect the user's explicit choice. Never silently substitute another provider.
+      return this.adsbx
     }
 
     return this.opensky

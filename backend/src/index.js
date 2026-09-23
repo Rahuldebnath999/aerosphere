@@ -95,10 +95,23 @@ async function fetchLiveTelemetry() {
     console.warn(`[AeroSphere] Telemetry provider ${provider.displayName} failed: ${reason}`)
 
     const now = Date.now()
+    const isConfigError = err.message?.includes('not configured') || err.message?.includes('missing')
     const ageSinceSuccess = telemetryState.lastSuccessTime ? (now - telemetryState.lastSuccessTime) : Infinity
 
-    if (ageSinceSuccess < TELEMETRY_EXPIRY_MS && telemetryState.flights.length > 0) {
-      // Mark degraded but retain valid genuine aircraft within grace window
+    if (isConfigError) {
+      // Configuration error (e.g. missing API keys): immediately mark configuration_error with 0 aircraft
+      telemetryState = {
+        flights: [],
+        count: 0,
+        time: now,
+        source: provider.name,
+        status: 'configuration_error',
+        lastSuccessTime: telemetryState.lastSuccessTime,
+        error: reason,
+      }
+      console.warn(`[AeroSphere] Provider ${provider.displayName} configuration error — 0 aircraft rendered`)
+    } else if (ageSinceSuccess < TELEMETRY_EXPIRY_MS && telemetryState.flights.length > 0) {
+      // Network/temporary outage: mark degraded but retain valid genuine aircraft within grace window
       telemetryState.status = 'degraded'
       telemetryState.error = reason
       console.warn(`[AeroSphere] Retaining ${telemetryState.count} aircraft in DEGRADED mode (${Math.round(ageSinceSuccess / 1000)}s old)`)

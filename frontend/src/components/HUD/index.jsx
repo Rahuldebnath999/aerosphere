@@ -156,6 +156,12 @@ export default function HUD({
       dotColor: '#FF4444',
       pulse: false,
     },
+    configuration_error: {
+      label: 'CONFIG ERROR',
+      color: '#FF4444',
+      dotColor: '#FF4444',
+      pulse: false,
+    },
     initializing: {
       label: 'INITIALIZING',
       color: '#00D4FF',
