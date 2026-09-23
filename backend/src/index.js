@@ -37,164 +37,84 @@ app.use(express.json())
 
 const PORT = process.env.PORT || 3001
 
+import { providerManager } from './services/providers/index.js'
+
 /*
 |--------------------------------------------------------------------------
-| IN-MEMORY CACHE
+| IN-MEMORY LIVE TELEMETRY STORE
 |--------------------------------------------------------------------------
+| Holds genuine live aircraft data received from the active telemetry provider.
+| When provider fails:
+|   - Marks feed status as 'degraded'
+|   - Retains last valid telemetry temporarily (grace period)
+|   - After expiration window (90s), clears expired aircraft
+|   - NEVER silently manufactures synthetic aircraft in live mode
 */
 
-let cache = {
+let telemetryState = {
   flights: [],
-  count:   0,
-  time:    null,
-  source:  'none',   // 'opensky' | 'fallback'
+  count: 0,
+  time: null,
+  source: 'none',          // 'opensky' | 'adsbx' | 'none'
+  status: 'initializing',  // 'live' | 'degraded' | 'unavailable' | 'initializing'
+  lastSuccessTime: null,
+  error: null,
 }
+
+// 90 seconds retention before telemetry is marked strictly unavailable
+const TELEMETRY_EXPIRY_MS = 90_000
 
 /*
 |--------------------------------------------------------------------------
-| FALLBACK FLIGHTS
+| TELEMETRY INGESTION WORKER
 |--------------------------------------------------------------------------
-| Generated when OpenSky is unavailable.
-| Each flight is clearly tagged isFallback:true so the UI can signal
-| that displayed aircraft are NOT real aviation data.
 */
 
-const FALLBACK_COUNTRIES = [
-  'India', 'United States', 'Germany', 'France',
-  'United Kingdom', 'Japan', 'Australia', 'Canada',
-]
-
-function generateFallbackFlights() {
-
-  const flights = []
-
-  for (let i = 0; i < 2500; i++) {
-
-    flights.push({
-      icao24:         `demo_${i.toString().padStart(4, '0')}`,
-      callsign:       `DEMO${(1000 + i).toString()}`,
-      origin_country: FALLBACK_COUNTRIES[i % FALLBACK_COUNTRIES.length],
-      longitude:      parseFloat((-180 + Math.random() * 360).toFixed(5)),
-      latitude:       parseFloat((-80  + Math.random() * 160).toFixed(5)),
-      baro_altitude:  parseFloat((2000 + Math.random() * 38000).toFixed(0)),
-      velocity:       parseFloat((180  + Math.random() * 500).toFixed(1)),
-      true_track:     parseFloat((Math.random() * 360).toFixed(1)),
-      vertical_rate:  parseFloat(((Math.random() - 0.5) * 20).toFixed(2)),
-      on_ground:      false,
-      // Departure/arrival genuinely unknown — never fabricate
-      estDepartureAirport: null,
-      estArrivalAirport:   null,
-      airline:             null,
-      airlineIcao:         null,
-      airlineIata:         null,
-      callsignPrefix:      null,
-      flightNumber:        null,
-      aircraftCategory:    'Commercial (Demo)',
-      isFallback:          true,
-    })
-  }
-
-  return flights
-}
-
-/*
-|--------------------------------------------------------------------------
-| FETCH FROM OPENSKY
-|--------------------------------------------------------------------------
-| OpenSky state-vector indices (unauthenticated endpoint):
-|   s[0]  icao24          s[1]  callsign      s[2]  origin_country
-|   s[3]  time_position   s[4]  last_contact  s[5]  longitude
-|   s[6]  latitude        s[7]  baro_altitude s[8]  on_ground
-|   s[9]  velocity        s[10] true_track    s[11] vertical_rate
-|   s[12] sensors         s[13] geo_altitude  s[14] squawk
-*/
-
-async function fetchFlights() {
+async function fetchLiveTelemetry() {
+  const provider = providerManager.getActiveProvider()
 
   try {
+    console.log(`[AeroSphere] Fetching live telemetry via ${provider.displayName}…`)
 
-    console.log('[AeroSphere] Fetching OpenSky state vectors…')
+    const result = await provider.fetchLiveAircraft()
 
-    const response = await axios.get(
-      'https://opensky-network.org/api/states/all',
-      { timeout: 12000 }
-    )
-
-    const states = response.data?.states
-
-    if (!states || !Array.isArray(states)) {
-      throw new Error('Empty or invalid states array from OpenSky')
+    telemetryState = {
+      flights: result.flights,
+      count: result.flights.length,
+      time: result.timestamp || Date.now(),
+      source: provider.name,
+      status: 'live',
+      lastSuccessTime: Date.now(),
+      error: null,
     }
 
-    const mapped = states
-      .map((s) => {
-        const callsign = s[1]?.trim() || 'UNKNOWN'
-        const icao24 = s[0] || null
-        const airlineInfo = resolveAirline(callsign, icao24, false)
-
-        return {
-          icao24,
-          callsign,
-          origin_country: s[2]         || 'Unknown',
-          longitude:      s[5],
-          latitude:       s[6],
-          baro_altitude:  s[7]  ?? 0,
-          on_ground:      s[8]  ?? false,
-          velocity:       s[9]  ?? 0,
-          true_track:     s[10] ?? 0,
-          vertical_rate:  s[11] ?? 0,
-          geo_altitude:   s[13] ?? null,
-          squawk:         s[14] ?? null,
-          // Local airline enrichment & classification (0 network requests, 0 latency)
-          airline:          airlineInfo.airline,
-          airlineIcao:      airlineInfo.airlineIcao,
-          airlineIata:      airlineInfo.airlineIata,
-          callsignPrefix:   airlineInfo.callsignPrefix,
-          flightNumber:     airlineInfo.flightNumber,
-          aircraftCategory: airlineInfo.aircraftCategory,
-          // Departure/arrival are NOT available from the states endpoint.
-          estDepartureAirport: null,
-          estArrivalAirport:   null,
-          isFallback:          false,
-        }
-      })
-      .filter(
-        (f) =>
-          typeof f.latitude  === 'number' &&
-          typeof f.longitude === 'number' &&
-          f.latitude  !== null &&
-          f.longitude !== null
-      )
-
-    if (mapped.length === 0) throw new Error('0 valid flights after filter')
-
-    cache = {
-      flights: mapped,
-      count:   mapped.length,
-      time:    Date.now(),
-      source:  'opensky',
-    }
-
-    console.log(`[AeroSphere] OpenSky OK — ${cache.count} flights`)
+    console.log(`[AeroSphere] ${provider.displayName} OK — ${telemetryState.count} genuine aircraft`)
 
   } catch (err) {
+    const reason = err.response ? `HTTP ${err.response.status}` : err.message
+    console.warn(`[AeroSphere] Telemetry provider ${provider.displayName} failed: ${reason}`)
 
-    const reason = err.response
-      ? `HTTP ${err.response.status}`
-      : err.message
+    const now = Date.now()
+    const ageSinceSuccess = telemetryState.lastSuccessTime ? (now - telemetryState.lastSuccessTime) : Infinity
 
-    console.warn(`[AeroSphere] OpenSky failed (${reason}) → fallback`)
-
-    const fallback = generateFallbackFlights()
-
-    cache = {
-      flights: fallback,
-      count:   fallback.length,
-      time:    Date.now(),
-      source:  'fallback',
+    if (ageSinceSuccess < TELEMETRY_EXPIRY_MS && telemetryState.flights.length > 0) {
+      // Mark degraded but retain valid genuine aircraft within grace window
+      telemetryState.status = 'degraded'
+      telemetryState.error = reason
+      console.warn(`[AeroSphere] Retaining ${telemetryState.count} aircraft in DEGRADED mode (${Math.round(ageSinceSuccess / 1000)}s old)`)
+    } else {
+      // Telemetry expired: DO NOT manufacture fake planes. Purge and report unavailable.
+      telemetryState = {
+        flights: [],
+        count: 0,
+        time: now,
+        source: provider.name,
+        status: 'unavailable',
+        lastSuccessTime: telemetryState.lastSuccessTime,
+        error: `Live telemetry unavailable (${reason})`,
+      }
+      console.warn('[AeroSphere] Live telemetry expired — 0 aircraft rendered (no synthetic fallback)')
     }
-
-    console.log(`[AeroSphere] Fallback loaded — ${cache.count} synthetic flights`)
   }
 }
 
@@ -204,8 +124,8 @@ async function fetchFlights() {
 |--------------------------------------------------------------------------
 */
 
-fetchFlights()
-setInterval(fetchFlights, 15_000)
+fetchLiveTelemetry()
+setInterval(fetchLiveTelemetry, 15_000)
 
 /*
 |--------------------------------------------------------------------------
@@ -216,19 +136,22 @@ setInterval(fetchFlights, 15_000)
 app.get('/', (_req, res) => {
   res.json({
     name:        'AeroSphere API',
-    status:      'ok',
-    source:      cache.source,
-    count:       cache.count,
-    lastUpdated: cache.time,
+    status:      telemetryState.status,
+    source:      telemetryState.source,
+    count:       telemetryState.count,
+    lastUpdated: telemetryState.time,
+    error:       telemetryState.error,
   })
 })
 
 app.get('/api/flights', (_req, res) => {
   res.json({
-    flights: cache.flights,
-    count:   cache.count,
-    time:    cache.time,
-    source:  cache.source,   // 'opensky' | 'fallback'
+    flights: telemetryState.flights,
+    count:   telemetryState.count,
+    time:    telemetryState.time,
+    source:  telemetryState.source,
+    status:  telemetryState.status,
+    error:   telemetryState.error,
   })
 })
 

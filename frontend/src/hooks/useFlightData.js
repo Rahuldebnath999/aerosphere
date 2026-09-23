@@ -58,6 +58,7 @@ export function useFlightData() {
   const [lastUpdate, setLastUpdate] = useState(null)
   const [stats,      setStats]      = useState({ total: 0, countries: 0, lastUpdated: null })
   const [dataSource, setDataSource] = useState(null)
+  const [dataStatus, setDataStatus] = useState('initializing') // 'live' | 'degraded' | 'unavailable' | 'initializing'
 
   const intervalRef  = useRef(null)
   const isMountedRef = useRef(true)
@@ -76,6 +77,7 @@ export function useFlightData() {
       // Support both shaped response and plain array
       const raw    = Array.isArray(data) ? data : (data.flights || [])
       const source = data.source ?? (Array.isArray(data) ? 'unknown' : 'unknown')
+      const status = data.status ?? (raw.length > 0 ? 'live' : 'unavailable')
       const count  = data.count  ?? raw.length
       const time   = data.time   ?? null
 
@@ -84,9 +86,10 @@ export function useFlightData() {
 
       setFlights(limited)
       setDataSource(source)
+      setDataStatus(status)
       setStats({ total: count, countries, lastUpdated: time })
       setLastUpdate(new Date())
-      setError(null)
+      setError(data.error || null)
       setLoading(false)
 
     } catch (err) {
@@ -124,5 +127,5 @@ export function useFlightData() {
     fetchFlights()
   }, [fetchFlights])
 
-  return { flights, loading, error, lastUpdate, stats, dataSource, refresh }
+  return { flights, loading, error, lastUpdate, stats, dataSource, dataStatus, refresh }
 }

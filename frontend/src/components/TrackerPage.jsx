@@ -15,6 +15,7 @@ export default function TrackerPage({ onBack }) {
     lastUpdate,
     stats,
     dataSource,
+    dataStatus,
     refresh,
   } = useFlightData()
 
@@ -170,6 +171,8 @@ export default function TrackerPage({ onBack }) {
         loading={loading}
         error={error}
         lastUpdate={lastUpdate}
+        dataSource={dataSource}
+        dataStatus={dataStatus}
         onBack={onBack}
         onRefresh={refresh}
       />
@@ -186,6 +189,7 @@ export default function TrackerPage({ onBack }) {
         selectedFlight={selectedFlight}
         onFlightSelect={handleFlightSelect}
         dataSource={dataSource}
+        dataStatus={dataStatus}
       />
     </div>
   )

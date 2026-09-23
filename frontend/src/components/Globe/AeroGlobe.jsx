@@ -101,6 +101,7 @@ export default function AeroGlobe({
   selectedFlight,
   onFlightSelect,
   dataSource    = null,
+  dataStatus    = 'live',
 }) {
 
   /*── refs ──────────────────────────────────────────────────────────────*/
@@ -596,6 +597,59 @@ export default function AeroGlobe({
           </div>
         )}
       </div>
+
+      {/* ── TELEMETRY INTEGRITY STATUS BANNER ────────────────────────── */}
+      {dataStatus === 'unavailable' && (
+        <div style={{
+          position: 'absolute',
+          top: 80,
+          left: '50%',
+          transform: 'translateX(-50%)',
+          zIndex: 35,
+          background: 'rgba(255, 68, 68, 0.15)',
+          backdropFilter: 'blur(12px)',
+          border: '1px solid rgba(255, 68, 68, 0.4)',
+          borderRadius: 8,
+          padding: '8px 18px',
+          color: '#FF6B6B',
+          fontFamily: 'monospace',
+          fontSize: 12,
+          letterSpacing: 1,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          boxShadow: '0 4px 20px rgba(0,0,0,0.5)',
+        }}>
+          <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#FF4444' }} />
+          LIVE TELEMETRY FEED UNAVAILABLE — ZERO SYNTHETIC AIRCRAFT GENERATED
+        </div>
+      )}
+
+      {dataStatus === 'degraded' && (
+        <div style={{
+          position: 'absolute',
+          top: 80,
+          left: '50%',
+          transform: 'translateX(-50%)',
+          zIndex: 35,
+          background: 'rgba(255, 170, 0, 0.15)',
+          backdropFilter: 'blur(12px)',
+          border: '1px solid rgba(255, 170, 0, 0.4)',
+          borderRadius: 8,
+          padding: '8px 18px',
+          color: '#FFB833',
+          fontFamily: 'monospace',
+          fontSize: 12,
+          letterSpacing: 1,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          boxShadow: '0 4px 20px rgba(0,0,0,0.5)',
+        }}>
+          <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#FFAA00' }} />
+          LIVE FEED DELAYED (DEGRADED) — RETAINING LAST VERIFIED TELEMETRY
+        </div>
+      )}
 
       {/* ── DETAIL PANEL (flight or airport) ───────────────────────────── */}
       {selectedFlight && (

@@ -108,9 +108,16 @@ function StatChip({ label, value, color = '#00D4FF' }) {
   )
 }
 
-// ─── MAIN HUD ─────────────────────────────────────────────────────────────────
-
-export default function HUD({ stats, loading, error, lastUpdate, onBack, onRefresh }) {
+export default function HUD({
+  stats,
+  loading,
+  error,
+  lastUpdate,
+  dataSource = 'opensky',
+  dataStatus = 'live',
+  onBack,
+  onRefresh,
+}) {
   const [showDetails, setShowDetails] = useState(false)
 
   const formatLastUpdate = (date) => {
@@ -128,6 +135,39 @@ export default function HUD({ stats, loading, error, lastUpdate, onBack, onRefre
     const id = setInterval(tick, 5000)
     return () => clearInterval(id)
   }, [lastUpdate])
+
+  // Status badge config
+  const statusConfig = {
+    live: {
+      label: 'LIVE',
+      color: '#00FFD1',
+      dotColor: '#00FFD1',
+      pulse: true,
+    },
+    degraded: {
+      label: 'DEGRADED',
+      color: '#FFA500',
+      dotColor: '#FFA500',
+      pulse: true,
+    },
+    unavailable: {
+      label: 'UNAVAILABLE',
+      color: '#FF4444',
+      dotColor: '#FF4444',
+      pulse: false,
+    },
+    initializing: {
+      label: 'INITIALIZING',
+      color: '#00D4FF',
+      dotColor: '#00D4FF',
+      pulse: true,
+    },
+  }[dataStatus] || {
+    label: 'LIVE',
+    color: '#00FFD1',
+    dotColor: '#00FFD1',
+    pulse: true,
+  }
 
   return (
     <>
@@ -151,10 +191,18 @@ export default function HUD({ stats, loading, error, lastUpdate, onBack, onRefre
             </span>
           </div>
 
-          {/* Live indicator */}
+          {/* Live / Degraded / Unavailable indicator */}
           <div className="ml-auto flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-plasma animate-pulse" />
-            <span className="font-mono text-xs text-plasma">LIVE</span>
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${statusConfig.pulse ? 'animate-pulse' : ''}`}
+              style={{ backgroundColor: statusConfig.dotColor }}
+            />
+            <span
+              className="font-mono text-[11px] font-bold tracking-wider"
+              style={{ color: statusConfig.color }}
+            >
+              {statusConfig.label}
+            </span>
           </div>
         </div>
 
@@ -189,7 +237,9 @@ export default function HUD({ stats, loading, error, lastUpdate, onBack, onRefre
           <LiveClock />
           <div className="flex items-center gap-1.5">
             <Wifi size={10} className="text-text-muted" />
-            <span className="hud-label">OPENSKY NETWORK</span>
+            <span className="hud-label">
+              {dataSource === 'adsbx' ? 'ADS-B EXCHANGE' : 'OPENSKY NETWORK'}
+            </span>
           </div>
           <div className="flex items-center gap-1.5 mt-1">
             <button
@@ -232,7 +282,9 @@ export default function HUD({ stats, loading, error, lastUpdate, onBack, onRefre
       <HudPanel position="bottom-right">
         <div className="text-right space-y-0.5">
           <p className="hud-label">DATA SOURCE</p>
-          <p className="font-mono text-xs text-ion">OpenSky Network</p>
+          <p className="font-mono text-xs text-ion">
+            {dataSource === 'adsbx' ? 'ADS-B Exchange' : 'OpenSky Network'}
+          </p>
           <p className="hud-label mt-1">RENDERING</p>
           <p className="font-mono text-xs" style={{ color: '#7BA7CC' }}>Three.js / WebGL</p>
         </div>
