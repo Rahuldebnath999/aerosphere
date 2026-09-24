@@ -25,6 +25,7 @@ import {
   getVisibleFlights,
   updateFlightTrail,
   getFlightTrails,
+  clearFlightTrail,
 } from './flightLayer'
 
 import { createRoutes } from './routeLayer'
@@ -110,6 +111,7 @@ export default function AeroGlobe({
   const rawDataRef        = useRef([])          // latest processed flight objects
   const prevPositionsRef  = useRef({})          // icao24 → {lat,lng} at last data refresh
   const lastUpdateRef     = useRef(Date.now())  // timestamp of last flightData change
+  const updateDurationRef = useRef(5_000)       // dynamic duration between telemetry updates
   const lastAnimatedIdRef = useRef(null)        // prevent double camera animation
 
   /*── state ─────────────────────────────────────────────────────────────*/
@@ -225,7 +227,9 @@ export default function AeroGlobe({
   /*── when new flight data arrives ───────────────────────────────────────
   |  1. Snapshot current positions as "prev" for interpolation
   |  2. Process new data into canonical flight objects
-  |  3. Update trail history (one snapshot per poll, not per frame)
+  |  3. Clean up trails for expired/removed flights
+  |  4. Track dynamic duration between updates
+  |  5. Update trail history
   \─────────────────────────────────────────────────────────────────────*/
   useEffect(() => {
 
@@ -242,8 +246,21 @@ export default function AeroGlobe({
       .filter(Boolean)
       .slice(0, 1000)
 
+    // Clean up trails for aircraft that have expired or been removed from telemetry
+    const currentIds = new Set(processed.map(f => f.id))
+    rawDataRef.current.forEach(oldF => {
+      if (oldF?.id && !currentIds.has(oldF.id)) {
+        clearFlightTrail(oldF.id)
+      }
+    })
+
+    const now = Date.now()
+    const elapsedSinceLast = now - lastUpdateRef.current
+    if (elapsedSinceLast > 300) {
+      updateDurationRef.current = Math.min(20_000, Math.max(1_000, elapsedSinceLast))
+    }
+    lastUpdateRef.current = now
     rawDataRef.current = processed
-    lastUpdateRef.current = Date.now()
 
     // Record trail positions on each new data snapshot
     processed.forEach(f => updateFlightTrail(f))
@@ -265,11 +282,16 @@ export default function AeroGlobe({
         lastFrameTime = timestamp
 
         const elapsed = Date.now() - lastUpdateRef.current
-        const t       = Math.min(elapsed / POLL_MS, 1)
+        const duration = updateDurationRef.current || 2000
+        const t       = Math.min(elapsed / duration, 1)
         const prev    = prevPositionsRef.current
 
         const interpolated = rawDataRef.current.map(f => {
           if (!f) return null
+
+          // Stale flights preserve last verified observation without extrapolation
+          if (f.dataStatus === 'STALE') return f
+
           const p = prev[f.id]
           if (!p || t >= 1) return f
 

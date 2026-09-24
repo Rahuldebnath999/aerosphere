@@ -115,6 +115,7 @@ export default function HUD({
   lastUpdate,
   dataSource = 'opensky',
   dataStatus = 'live',
+  connectionState = 'CONNECTED',
   onBack,
   onRefresh,
 }) {
@@ -135,6 +136,11 @@ export default function HUD({
     const id = setInterval(tick, 5000)
     return () => clearInterval(id)
   }, [lastUpdate])
+
+  // Map effective status prioritizing connection drop / reconnect states
+  const effectiveStatus = connectionState === 'RECONNECTING'
+    ? 'reconnecting'
+    : (connectionState === 'DISCONNECTED' ? 'disconnected' : dataStatus)
 
   // Status badge config
   const statusConfig = {
@@ -168,7 +174,19 @@ export default function HUD({
       dotColor: '#00D4FF',
       pulse: true,
     },
-  }[dataStatus] || {
+    reconnecting: {
+      label: 'RECONNECTING',
+      color: '#FFA500',
+      dotColor: '#FFA500',
+      pulse: true,
+    },
+    disconnected: {
+      label: 'DISCONNECTED',
+      color: '#FF4444',
+      dotColor: '#FF4444',
+      pulse: false,
+    },
+  }[effectiveStatus] || {
     label: 'LIVE',
     color: '#00FFD1',
     dotColor: '#00FFD1',

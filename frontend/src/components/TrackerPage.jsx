@@ -16,6 +16,7 @@ export default function TrackerPage({ onBack }) {
     stats,
     dataSource,
     dataStatus,
+    connectionState,
     refresh,
   } = useFlightData()
 
@@ -178,6 +179,7 @@ export default function TrackerPage({ onBack }) {
         lastUpdate={lastUpdate}
         dataSource={dataSource}
         dataStatus={dataStatus}
+        connectionState={connectionState}
         onBack={onBack}
         onRefresh={refresh}
       />
