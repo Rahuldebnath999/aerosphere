@@ -72,6 +72,8 @@ export function createFlightObject(flight) {
 
     on_ground:  flight.on_ground  ?? flight.onGround  ?? false,
     isFallback: flight.isFallback ?? false,
+    dataStatus: flight.dataStatus ?? flight.metadata?.dataStatus ?? 'LIVE',
+    positionHistory: flight.positionHistory || [],
   }
 }
 

@@ -38,31 +38,18 @@ app.use(express.json())
 const PORT = process.env.PORT || 3001
 
 import { providerManager } from './services/providers/index.js'
+import { liveAircraftStore } from './services/liveAircraftStore.js'
+import { sseManager } from './services/sseManager.js'
 
 /*
 |--------------------------------------------------------------------------
-| IN-MEMORY LIVE TELEMETRY STORE
+| LIVE AIRCRAFT STATE STORE & FRESHNESS ENGINE
 |--------------------------------------------------------------------------
-| Holds genuine live aircraft data received from the active telemetry provider.
-| When provider fails:
-|   - Marks feed status as 'degraded'
-|   - Retains last valid telemetry temporarily (grace period)
-|   - After expiration window (90s), clears expired aircraft
-|   - NEVER silently manufactures synthetic aircraft in live mode
+| Dedicated in-memory state store with strict non-fabrication policy.
+| Evaluates freshness every 5s (LIVE <= 30s, STALE <= 90s, EXPIRED > 90s).
 */
 
-let telemetryState = {
-  flights: [],
-  count: 0,
-  time: null,
-  source: 'none',          // 'opensky' | 'adsbx' | 'none'
-  status: 'initializing',  // 'live' | 'degraded' | 'unavailable' | 'initializing'
-  lastSuccessTime: null,
-  error: null,
-}
-
-// 90 seconds retention before telemetry is marked strictly unavailable
-const TELEMETRY_EXPIRY_MS = 90_000
+liveAircraftStore.startFreshnessEngine()
 
 /*
 |--------------------------------------------------------------------------
@@ -78,56 +65,20 @@ async function fetchLiveTelemetry() {
 
     const result = await provider.fetchLiveAircraft()
 
-    telemetryState = {
-      flights: result.flights,
-      count: result.flights.length,
-      time: result.timestamp || Date.now(),
-      source: provider.name,
-      status: 'live',
-      lastSuccessTime: Date.now(),
-      error: null,
-    }
+    const upserted = liveAircraftStore.ingestBatch(
+      result.flights,
+      provider.name,
+      result.timestamp || Date.now()
+    )
 
-    console.log(`[AeroSphere] ${provider.displayName} OK — ${telemetryState.count} genuine aircraft`)
+    console.log(`[AeroSphere] ${provider.displayName} OK — ${upserted} genuine aircraft active in state store (total: ${liveAircraftStore.getCount()})`)
 
   } catch (err) {
     const reason = err.response ? `HTTP ${err.response.status}` : err.message
     console.warn(`[AeroSphere] Telemetry provider ${provider.displayName} failed: ${reason}`)
 
-    const now = Date.now()
-    const isConfigError = err.message?.includes('not configured') || err.message?.includes('missing')
-    const ageSinceSuccess = telemetryState.lastSuccessTime ? (now - telemetryState.lastSuccessTime) : Infinity
-
-    if (isConfigError) {
-      // Configuration error (e.g. missing API keys): immediately mark configuration_error with 0 aircraft
-      telemetryState = {
-        flights: [],
-        count: 0,
-        time: now,
-        source: provider.name,
-        status: 'configuration_error',
-        lastSuccessTime: telemetryState.lastSuccessTime,
-        error: reason,
-      }
-      console.warn(`[AeroSphere] Provider ${provider.displayName} configuration error — 0 aircraft rendered`)
-    } else if (ageSinceSuccess < TELEMETRY_EXPIRY_MS && telemetryState.flights.length > 0) {
-      // Network/temporary outage: mark degraded but retain valid genuine aircraft within grace window
-      telemetryState.status = 'degraded'
-      telemetryState.error = reason
-      console.warn(`[AeroSphere] Retaining ${telemetryState.count} aircraft in DEGRADED mode (${Math.round(ageSinceSuccess / 1000)}s old)`)
-    } else {
-      // Telemetry expired: DO NOT manufacture fake planes. Purge and report unavailable.
-      telemetryState = {
-        flights: [],
-        count: 0,
-        time: now,
-        source: provider.name,
-        status: 'unavailable',
-        lastSuccessTime: telemetryState.lastSuccessTime,
-        error: `Live telemetry unavailable (${reason})`,
-      }
-      console.warn('[AeroSphere] Live telemetry expired — 0 aircraft rendered (no synthetic fallback)')
-    }
+    liveAircraftStore.handleProviderError(err, provider.name)
+    console.warn(`[AeroSphere] Telemetry state: ${liveAircraftStore.getGlobalStatus()} — ${liveAircraftStore.getCount()} aircraft active`)
   }
 }
 
@@ -149,23 +100,36 @@ setInterval(fetchLiveTelemetry, 15_000)
 app.get('/', (_req, res) => {
   res.json({
     name:        'AeroSphere API',
-    status:      telemetryState.status,
-    source:      telemetryState.source,
-    count:       telemetryState.count,
-    lastUpdated: telemetryState.time,
-    error:       telemetryState.error,
+    status:      liveAircraftStore.getGlobalStatus().toLowerCase(),
+    source:      liveAircraftStore.getProviderName(),
+    count:       liveAircraftStore.getCount(),
+    lastUpdated: liveAircraftStore.getLastUpdated(),
+    error:       liveAircraftStore.getLastError(),
   })
 })
 
 app.get('/api/flights', (_req, res) => {
+  const flights = liveAircraftStore.getAllFlights()
   res.json({
-    flights: telemetryState.flights,
-    count:   telemetryState.count,
-    time:    telemetryState.time,
-    source:  telemetryState.source,
-    status:  telemetryState.status,
-    error:   telemetryState.error,
+    flights,
+    count:   flights.length,
+    time:    liveAircraftStore.getLastUpdated() || Date.now(),
+    source:  liveAircraftStore.getProviderName(),
+    status:  liveAircraftStore.getGlobalStatus().toLowerCase(),
+    error:   liveAircraftStore.getLastError(),
   })
+})
+
+/*
+|--------------------------------------------------------------------------
+| SERVER-SENT EVENTS (SSE) TELEMETRY STREAM
+|--------------------------------------------------------------------------
+| Live push endpoint: sends immediate snapshot upon connection, followed
+| by delta aircraft updates, removals, and status changes.
+*/
+
+app.get('/api/flights/stream', (req, res) => {
+  sseManager.handleStreamConnection(req, res)
 })
 
 /*
@@ -201,6 +165,8 @@ app.get('/api/flights/:callsign/route', async (req, res) => {
 app.get('/api/cache/stats', (_req, res) => {
   res.json({
     routeCache: getRouteCacheStats(),
+    liveStore: liveAircraftStore.getStats(),
+    sseClients: sseManager.getClientCount(),
   })
 })
 

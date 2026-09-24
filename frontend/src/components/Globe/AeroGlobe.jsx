@@ -334,12 +334,14 @@ export default function AeroGlobe({
   const globePoints = useMemo(() => (
     displayFlights.map(f => ({
       ...f,
-      size:  f.id === selectedId ? 0.12 : 0.055,
+      size:  f.id === selectedId ? 0.12 : (f.dataStatus === 'STALE' ? 0.045 : 0.055),
       color: f.id === selectedId
         ? '#00FF99'
         : f.isFallback
           ? (showFlightGlow ? 'rgba(255,107,53,0.7)' : 'rgba(255,107,53,0.4)')
-          : (showFlightGlow ? '#00D4FF' : '#4488AA'),
+          : f.dataStatus === 'STALE'
+            ? (showFlightGlow ? 'rgba(100, 160, 190, 0.35)' : 'rgba(70, 110, 130, 0.25)')
+            : (showFlightGlow ? '#00D4FF' : '#4488AA'),
       isAirport: false,
     }))
   ), [displayFlights, selectedId, showFlightGlow])
@@ -724,6 +726,20 @@ export default function AeroGlobe({
               color: '#FF6B35', fontSize: 10, letterSpacing: 1.5,
             }}>
               DEMO FLIGHT — not real aviation data
+            </div>
+          )}
+
+          {/* Stale Telemetry Warning Badge */}
+          {selectedFlight.dataStatus === 'STALE' && (
+            <div style={{
+              display: 'inline-flex', alignItems: 'center', gap: 6, marginBottom: 16,
+              padding: '3px 12px', borderRadius: 999,
+              background: 'rgba(255, 170, 0, 0.15)',
+              border: '1px solid rgba(255, 170, 0, 0.4)',
+              color: '#FFB833', fontSize: 10, letterSpacing: 1.5,
+            }}>
+              <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#FFAA00' }} />
+              SIGNAL STALE — RETAINING LAST VERIFIED POSITION
             </div>
           )}
 
