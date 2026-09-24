@@ -576,7 +576,7 @@ export default function AeroGlobe({
           <div style={{ textAlign: 'right' }}>
             <div style={{ fontSize: 10, opacity: 0.5, letterSpacing: 1 }}>AIRPORTS</div>
             <div style={{ fontSize: 20, color: '#ffcc00', fontWeight: 700 }}>
-              {airports.length}
+              {airportPoints.length}
             </div>
           </div>
         </div>
