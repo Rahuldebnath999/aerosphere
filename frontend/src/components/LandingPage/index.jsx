@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { motion, useScroll, useTransform } from 'framer-motion'
+import { AnimatePresence, motion, useScroll, useTransform } from 'framer-motion'
 import { gsap } from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import {
   Globe, Zap, Shield, Activity, Radio, Layers,
-  ChevronDown, ArrowRight, Wind, Navigation
+  ChevronDown, ArrowRight, Navigation, X
 } from 'lucide-react'
+import { resolveApiBase } from '../../utils/apiBase'
 
 // ─── CANVAS STARFIELD + AIRCRAFT TRAILS ──────────────────────────────────────
 
@@ -18,16 +19,22 @@ function useStarfield(canvasRef) {
     let animId
     let W = window.innerWidth
     let H = window.innerHeight
+    let cachedVign = null
 
     const resize = () => {
       W = canvas.width  = window.innerWidth
       H = canvas.height = window.innerHeight
+      const vign = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, W * 0.7)
+      vign.addColorStop(0, 'rgba(9,20,40,0)')
+      vign.addColorStop(1, 'rgba(2,6,15,0.6)')
+      cachedVign = vign
     }
     window.addEventListener('resize', resize)
     resize()
 
-    // Stars
-    const STAR_COUNT = Math.min(280, Math.floor((W * H) / 8000))
+    // Stars (fewer on narrow mobile screens for lighter frame cost)
+    const starCap = W < 768 ? 140 : 280
+    const STAR_COUNT = Math.min(starCap, Math.floor((W * H) / 8000))
     const stars = Array.from({ length: STAR_COUNT }, () => ({
       x: Math.random() * W,
       y: Math.random() * H,
@@ -38,11 +45,10 @@ function useStarfield(canvasRef) {
     }))
 
     // Moving aircraft trails
-    const PLANE_COUNT = 8
+    const PLANE_COUNT = W < 768 ? 5 : 8
     const planes = Array.from({ length: PLANE_COUNT }, () => createPlane(W, H))
 
     function createPlane(W, H) {
-      const angle = (Math.random() * 60 - 30) * (Math.PI / 180)  // slight diagonal
       const speed = Math.random() * 0.4 + 0.15
       const fromLeft = Math.random() > 0.5
       return {
@@ -60,23 +66,26 @@ function useStarfield(canvasRef) {
 
     let t = 0
     function draw() {
+      if (typeof document !== 'undefined' && document.hidden) {
+        animId = requestAnimationFrame(draw)
+        return
+      }
       ctx.clearRect(0, 0, W, H)
 
-      // ── Gradient background vignette
-      const vign = ctx.createRadialGradient(W/2, H/2, 0, W/2, H/2, W * 0.7)
-      vign.addColorStop(0, 'rgba(9,20,40,0)')
-      vign.addColorStop(1, 'rgba(2,6,15,0.6)')
-      ctx.fillStyle = vign
-      ctx.fillRect(0, 0, W, H)
+      // ── Gradient background vignette (cached on resize)
+      if (cachedVign) {
+        ctx.fillStyle = cachedVign
+        ctx.fillRect(0, 0, W, H)
+      }
 
       // ── Stars
       t += 0.012
+      ctx.fillStyle = '#E8F4FF'
       stars.forEach(s => {
         const pulse = Math.sin(t * s.speed * 60 + s.pulse) * 0.3
         ctx.globalAlpha = Math.max(0, s.opacity + pulse)
         ctx.beginPath()
         ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2)
-        ctx.fillStyle = '#E8F4FF'
         ctx.fill()
       })
 
@@ -129,15 +138,17 @@ function useStarfield(canvasRef) {
           ctx.stroke()
         }
 
-        // Draw aircraft dot with glow
-        ctx.globalAlpha = p.opacity
-        ctx.shadowColor = p.color
-        ctx.shadowBlur = 12
+        // Fast GPU-friendly soft halo + core dot (avoids costly software ctx.shadowBlur per frame)
         ctx.fillStyle = p.color
+        ctx.globalAlpha = p.opacity * 0.28
+        ctx.beginPath()
+        ctx.arc(p.x, p.y, p.size * 2.4, 0, Math.PI * 2)
+        ctx.fill()
+
+        ctx.globalAlpha = p.opacity
         ctx.beginPath()
         ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2)
         ctx.fill()
-        ctx.shadowBlur = 0
       })
 
       ctx.globalAlpha = 1
@@ -154,34 +165,40 @@ function useStarfield(canvasRef) {
 
 // ─── ANIMATED COUNTER ─────────────────────────────────────────────────────────
 
-function AnimatedCounter({ to, suffix = '', decimals = 0 }) {
-  const ref = useRef(null)
+function AnimatedCounter({ to, suffix = '', decimals = 0, active = false }) {
   const [displayed, setDisplayed] = useState(0)
+  const currentValRef = useRef(0)
 
   useEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const trigger = ScrollTrigger.create({
-      trigger: el,
-      start: 'top 85%',
-      onEnter: () => {
-        gsap.to({ val: 0 }, {
-          val: to,
-          duration: 2.5,
-          ease: 'power2.out',
-          onUpdate: function () {
-            setDisplayed(+this.targets()[0].val.toFixed(decimals))
-          }
-        })
+    if (!active || typeof to !== 'number' || !Number.isFinite(to)) return undefined
+
+    const proxy = { val: currentValRef.current }
+    const isInitialZero = currentValRef.current === 0
+    const tween = gsap.to(proxy, {
+      val: to,
+      duration: isInitialZero ? 1.4 : 0.55,
+      ease: isInitialZero ? 'power2.out' : 'power1.out',
+      onUpdate: () => {
+        const rounded = Number(proxy.val.toFixed(decimals))
+        currentValRef.current = rounded
+        setDisplayed(rounded)
       },
-      once: true,
     })
-    return () => trigger.kill()
-  }, [to, decimals])
+
+    return () => tween.kill()
+  }, [active, to, decimals])
+
+  if (typeof to !== 'number' || !Number.isFinite(to)) {
+    return (
+      <span className="stat-value">
+        —
+      </span>
+    )
+  }
 
   return (
-    <span ref={ref} className="stat-value">
-      {displayed.toLocaleString()}{suffix}
+    <span className="stat-value">
+      {displayed.toLocaleString('en-US')}{suffix}
     </span>
   )
 }
@@ -192,46 +209,69 @@ const features = [
   {
     icon: Globe,
     title: 'Cinematic 3D Globe',
-    body: 'Powered by Three.js & WebGL — photorealistic Earth rendered in real time with atmospheric scattering and satellite imagery.',
+    body: 'Powered by MapTiler & MapLibre GL — Satellite View 3D Earth and OpenStreetMap zooming cleanly down to runway and street detail.',
     color: '#00D4FF',
+    highlights: [
+      'True spherical globe projection blending smoothly into street and runway vectors',
+      'Instant switching between MapTiler Satellite View and OpenStreetMap layer',
+      'Viewport-aware level-of-detail culling calibrated for phone, iPad, and laptop GPUs',
+    ],
   },
   {
     icon: Activity,
     title: 'Real-Time Tracking',
-    body: 'Live ADS-B data from thousands of ground stations, updated every 30 seconds from the OpenSky Network.',
+    body: 'Live ADS-B telemetry from OpenSky Network & adsb.fi, refreshed globally every 30 seconds with 1.6s regional zoom boost.',
     color: '#00FFD1',
+    highlights: [
+      'Primary global sweep via OpenSky Network OAuth2 every 30 seconds',
+      '1.6-second regional adsb.fi booster focused on your zoomed viewport',
+      'Streamed directly to the client via compact Server-Sent Events (SSE)',
+    ],
   },
   {
     icon: Zap,
     title: 'Instant Intelligence',
-    body: 'Click any aircraft for detailed telemetry — callsign, altitude, speed, heading, and origin country.',
+    body: 'Click any aircraft for verified Pink/Blue routes, holding circles, DOC8643 airframe metadata, altitude, speed, and heading.',
     color: '#0066FF',
+    highlights: [
+      'Pink completed route legs + holding circle tracks paired with Blue remaining paths',
+      'On-demand ICAO DOC8643 airframe resolution across 2,640 aircraft types and 195 airlines',
+      'Collapsible mobile details sheet with live fix counter and route verification badges',
+    ],
   },
   {
     icon: Shield,
-    title: 'Military-Grade UI',
-    body: 'Futuristic HUD overlay with atmospheric lighting, glassmorphism panels, and cinematic transitions.',
+    title: 'Adaptive Dual HUD',
+    body: 'Translucent glassmorphism and Solid Light HUD modes with atmospheric lighting, real-time stream indicators, and responsive touch controls.',
     color: '#FF6B35',
+    highlights: [
+      'Original dark Translucent glassmorphism HUD plus crisp opaque Solid Light theme',
+      'Zero-fabrication policy: missing upstream telemetry renders cleanly as unprovided',
+      'Interaction-aware rendering keeps zooming smooth across phones, iPads, and desktops',
+    ],
   },
   {
     icon: Radio,
-    title: 'Global Coverage',
-    body: 'Track over 10,000 simultaneous flights across all 7 continents with 6,000+ active OpenSky receivers.',
+    title: 'Global Airport Network',
+    body: 'Track live simultaneous flights across continents alongside 5,280 canonical commercial airports with Arrivals, Departures & Nearby Radar boards.',
     color: '#00D4FF',
+    highlights: [
+      '5,280 verified commercial airports spanning 236 countries and territories',
+      'Live airport Arrivals, Departures, Turnaround Stopovers & 75 km Nearby Radar',
+      'Click any live flight directly inside an airport schedule board to trace it on the globe',
+    ],
   },
   {
     icon: Layers,
-    title: 'Smart Filtering',
-    body: 'Search by callsign, airline, or region. Filter by altitude band, aircraft type, and origin country.',
+    title: 'Smart Search & Filtering',
+    body: 'Search instantly by flight callsign, airline, airport IATA/ICAO, or city — jumping straight to live aircraft and airport boards.',
     color: '#00FFD1',
+    highlights: [
+      'Unified case-insensitive lookup across live airborne traffic and canonical airports',
+      'Immediate smooth fly-to transition centered cleanly on your selected aircraft or runway',
+      'Interactive layer toggles for routes, historical tracks, airports, glow, and auto-rotate',
+    ],
   },
-]
-
-const stats = [
-  { label: 'Flights Tracked Daily',  to: 120000, suffix: '+' },
-  { label: 'Global Airports',         to: 10000,  suffix: '+' },
-  { label: 'Ground Stations',         to: 6000,   suffix: '+' },
-  { label: 'Data Refresh (seconds)',  to: 30,     suffix: 's' },
 ]
 
 // ─── MAIN LANDING PAGE ────────────────────────────────────────────────────────
@@ -239,57 +279,182 @@ const stats = [
 export default function LandingPage({ onLaunch }) {
   const canvasRef = useRef(null)
   const heroRef   = useRef(null)
-  const demoPreviewRef = useRef(null)
+  const statsSectionRef = useRef(null)
+  const [liveStats, setLiveStats] = useState(null)
+  const [statsRevealed, setStatsRevealed] = useState(false)
+  const [navScrolled, setNavScrolled] = useState(() => (typeof window !== 'undefined' ? window.scrollY > 20 : false))
+  const [activeFeature, setActiveFeature] = useState(null)
   const { scrollYProgress } = useScroll()
   const heroOpacity = useTransform(scrollYProgress, [0, 0.3], [1, 0])
   const heroY       = useTransform(scrollYProgress, [0, 0.4], [0, -80])
 
-  const handleDemoClick = () => {
-    demoPreviewRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  useEffect(() => {
+    const onScroll = () => setNavScrolled(window.scrollY > 20)
+    onScroll()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    const controller = new AbortController()
+    const apiBase = resolveApiBase()
+
+    const fetchSiteStats = () => {
+      fetch(`${apiBase}/api/stats`, { signal: controller.signal })
+        .then(r => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (active && data && typeof data === 'object') {
+            setLiveStats(data)
+          }
+        })
+        .catch(() => {})
+    }
+
+    fetchSiteStats()
+
+    let es = null
+    let fallbackPollId = null
+    if (typeof EventSource !== 'undefined') {
+      es = new EventSource(`${apiBase}/api/stats/stream`)
+      es.addEventListener('stats', (event) => {
+        if (!active) return
+        try {
+          const data = JSON.parse(event.data)
+          if (data && typeof data === 'object') {
+            setLiveStats(data)
+          }
+        } catch {
+          // ignore malformed event JSON
+        }
+      })
+      es.onerror = () => {
+        if (!fallbackPollId) {
+          fallbackPollId = setInterval(fetchSiteStats, 3_000)
+        }
+      }
+      es.onopen = () => {
+        if (fallbackPollId) {
+          clearInterval(fallbackPollId)
+          fallbackPollId = null
+        }
+      }
+    } else {
+      fallbackPollId = setInterval(fetchSiteStats, 3_000)
+    }
+
+    return () => {
+      active = false
+      controller.abort()
+      if (es) es.close()
+      if (fallbackPollId) clearInterval(fallbackPollId)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!activeFeature) return undefined
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setActiveFeature(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [activeFeature])
+
+  const stats = [
+    {
+      label: 'Live Aircraft Tracked',
+      to: liveStats?.liveAircraft ?? null,
+      suffix: '',
+    },
+    {
+      label: 'Global Airports',
+      to: liveStats?.globalAirports ?? 5280,
+      suffix: '',
+    },
+    {
+      label: 'Countries Active',
+      to: (liveStats?.countriesTracked > 0 ? liveStats.countriesTracked : liveStats?.airportCountries) ?? null,
+      suffix: '',
+    },
+    {
+      label: 'Data Refresh (seconds)',
+      to: liveStats?.primaryRefreshSec ?? 30,
+      suffix: 's',
+    },
+  ]
+
+  const scrollToSection = (sectionId) => {
+    const el = document.getElementById(sectionId)
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
   }
+
+  const landingRootRef = useRef(null)
 
   useStarfield(canvasRef)
 
-  // GSAP scroll-triggered section reveals
+  // GSAP scroll-triggered section reveals (synchronized stats counters & clean StrictMode transforms)
   useEffect(() => {
+    const revealStatsNow = () => setStatsRevealed(true)
+
     const ctx = gsap.context(() => {
-      // Stats bar
-      gsap.from('.stat-card', {
-        scrollTrigger: { trigger: '.stats-section', start: 'top 80%' },
-        opacity: 0, y: 40, stagger: 0.15, duration: 0.8,
-      })
+      gsap.fromTo('.stat-card',
+        { opacity: 0, y: 40 },
+        {
+          opacity: 1, y: 0, stagger: 0.12, duration: 0.7, clearProps: 'transform',
+          scrollTrigger: {
+            trigger: '.stats-section',
+            start: 'top 90%',
+            once: true,
+            onEnter: revealStatsNow,
+          },
+        }
+      )
 
-      // Feature cards
-      gsap.from('.feature-card', {
-        scrollTrigger: { trigger: '.features-section', start: 'top 75%' },
-        opacity: 0, y: 60, stagger: 0.1, duration: 0.8,
-      })
+      gsap.fromTo('.feature-card',
+        { opacity: 0, y: 50 },
+        {
+          opacity: 1, y: 0, stagger: 0.08, duration: 0.7, clearProps: 'transform',
+          scrollTrigger: { trigger: '.features-section', start: 'top 88%', once: true },
+        }
+      )
 
-      // CTA section
-      gsap.from('.cta-section > *', {
-        scrollTrigger: { trigger: '.cta-section', start: 'top 80%' },
-        opacity: 0, y: 30, stagger: 0.2, duration: 0.8,
-      })
-    })
-    return () => ctx.revert()
+      gsap.fromTo('.cta-section > *',
+        { opacity: 0, y: 30 },
+        {
+          opacity: 1, y: 0, stagger: 0.15, duration: 0.7, clearProps: 'transform',
+          scrollTrigger: { trigger: '.cta-section', start: 'top 88%', once: true },
+        }
+      )
+    }, landingRootRef)
+
+    const checkStatsVisibility = () => {
+      const statsEl = statsSectionRef.current
+      if (statsEl && statsEl.getBoundingClientRect().top <= window.innerHeight * 0.92) {
+        revealStatsNow()
+      }
+    }
+
+    const onResize = () => {
+      ScrollTrigger.refresh()
+      checkStatsVisibility()
+    }
+    window.addEventListener('resize', onResize)
+    const refreshId = setTimeout(() => {
+      ScrollTrigger.refresh()
+      checkStatsVisibility()
+    }, 120)
+
+    return () => {
+      clearTimeout(refreshId)
+      window.removeEventListener('resize', onResize)
+      ctx.revert()
+    }
   }, [])
 
-  const staggerChildren = {
-    animate: { transition: { staggerChildren: 0.12 } }
-  }
-
-  const fadeUp = {
-    initial: { opacity: 0, y: 32 },
-    animate: { opacity: 1, y: 0, transition: { duration: 0.8, ease: [0.22, 1, 0.36, 1] } },
-  }
-
-  const charReveal = {
-    initial: { opacity: 0, y: 20 },
-    animate: { opacity: 1, y: 0 },
-  }
-
   return (
-    <div className="relative bg-void text-text-primary overflow-x-hidden">
+    <div ref={landingRootRef} className="relative bg-void text-text-primary overflow-x-hidden">
       {/* ── CANVAS BACKGROUND ─────────────────────────────────────────────── */}
       <canvas ref={canvasRef} className="canvas-bg" />
 
@@ -298,27 +463,53 @@ export default function LandingPage({ onLaunch }) {
         initial={{ opacity: 0, y: -20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.7, delay: 0.2 }}
-        className="fixed top-0 left-0 right-0 z-50 px-6 py-4"
+        className="fixed top-0 left-0 right-0 z-50 px-4 sm:px-6 py-3 sm:py-4 transition-all duration-300"
+        style={{
+          background: navScrolled ? 'rgba(2, 6, 15, 0.75)' : 'transparent',
+          backdropFilter: navScrolled ? 'blur(24px) saturate(150%)' : 'none',
+          WebkitBackdropFilter: navScrolled ? 'blur(24px) saturate(150%)' : 'none',
+          borderBottom: navScrolled ? '1px solid rgba(0, 212, 255, 0.14)' : '1px solid transparent',
+          boxShadow: navScrolled ? '0 8px 32px rgba(0, 0, 0, 0.45)' : 'none',
+        }}
       >
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
+        <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
           {/* Logo */}
-          <div className="flex items-center gap-3">
+          <a
+            href="#top"
+            onClick={(e) => {
+              e.preventDefault()
+              window.scrollTo({ top: 0, behavior: 'smooth' })
+            }}
+            className="flex items-center gap-2.5 md:gap-3"
+          >
             <div className="relative">
-              <div className="w-9 h-9 rounded-full border border-ion flex items-center justify-center glow-ion">
-                <Navigation size={16} className="text-ion" />
+              <div className="w-8 h-8 md:w-9 md:h-9 rounded-full border border-ion flex items-center justify-center glow-ion">
+                <Navigation size={15} className="text-ion" />
               </div>
               <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-plasma animate-ping opacity-70" />
             </div>
-            <span className="font-display text-lg font-bold tracking-widest text-white">
+            <span className="font-display text-base md:text-lg font-bold tracking-widest text-white">
               AERO<span className="text-ion">SPHERE</span>
             </span>
-          </div>
+          </a>
 
           {/* Nav links */}
           <div className="hidden md:flex items-center gap-8">
-            {['Globe', 'Features', 'About'].map(link => (
-              <a key={link} href="#" className="font-heading text-sm text-text-secondary hover:text-ion transition-colors duration-200 tracking-widest uppercase">
-                {link}
+            {[
+              { label: 'Globe', targetId: 'top', href: '#top' },
+              { label: 'Features', targetId: 'features', href: '#features' },
+              { label: 'About', targetId: 'how-it-works', href: '#how-it-works' },
+            ].map(({ label, targetId, href }) => (
+              <a
+                key={label}
+                href={href}
+                onClick={(e) => {
+                  e.preventDefault()
+                  scrollToSection(targetId)
+                }}
+                className="font-heading text-sm text-text-secondary hover:text-ion transition-colors duration-200 tracking-widest uppercase"
+              >
+                {label}
               </a>
             ))}
           </div>
@@ -326,15 +517,16 @@ export default function LandingPage({ onLaunch }) {
           {/* CTA */}
           <button
             onClick={onLaunch}
-            className="btn-ion hidden sm:block"
+            className="btn-ion aero-nav-cta whitespace-nowrap"
           >
-            <span>Launch Tracker</span>
+            <span className="md:hidden">Launch</span>
+            <span className="hidden md:inline">Launch Tracker</span>
           </button>
         </div>
       </motion.nav>
 
       {/* ── HERO SECTION ──────────────────────────────────────────────────── */}
-      <section ref={heroRef} className="relative min-h-screen flex flex-col items-center justify-center text-center px-6 pt-20 pb-12">
+      <section id="top" ref={heroRef} className="relative min-h-screen flex flex-col items-center justify-center text-center px-4 sm:px-6 pt-24 pb-12">
 
         {/* Atmospheric glow behind hero */}
         <div
@@ -350,19 +542,19 @@ export default function LandingPage({ onLaunch }) {
         >
           {/* Status badge */}
           <motion.div
-            initial={{ opacity: 0, scale: 0.8 }}
+            initial={{ opacity: 0, scale: 0.92 }}
             animate={{ opacity: 1, scale: 1 }}
             transition={{ duration: 0.6, delay: 0.3 }}
-            className="inline-flex items-center gap-2 glass px-4 py-2 rounded-full mb-10 border border-ion/20"
+            className="inline-flex items-center gap-2 glass px-3.5 py-1.5 rounded-full mb-6 md:mb-8 border border-ion/20"
           >
-            <span className="w-2 h-2 rounded-full bg-plasma animate-pulse" />
-            <span className="font-mono text-xs text-text-secondary tracking-widest">
-              LIVE GLOBAL TRACKING ACTIVE
+            <span className="w-2 h-2 rounded-full bg-plasma animate-pulse shrink-0" />
+            <span className="font-heading text-[11px] sm:text-xs font-medium text-text-secondary tracking-wider uppercase">
+              Live Global Tracking Active
             </span>
           </motion.div>
 
-          {/* Main heading - character-by-character reveal */}
-          <motion.div variants={staggerChildren} initial="initial" animate="animate">
+          {/* Main heading */}
+          <div>
             <div className="overflow-hidden mb-4">
               <motion.div
                 initial={{ opacity: 0, y: 60 }}
@@ -370,9 +562,9 @@ export default function LandingPage({ onLaunch }) {
                 transition={{ duration: 1, ease: [0.22, 1, 0.36, 1], delay: 0.4 }}
               >
                 <h1 className="font-display font-black text-white leading-none tracking-tight"
-                    style={{ fontSize: 'clamp(3.5rem, 9vw, 9rem)', letterSpacing: '-0.02em' }}>
+                    style={{ fontSize: 'clamp(2.4rem, 7.6vw, 6.4rem)', letterSpacing: '-0.02em' }}>
                   AERO
-                  <span className="gradient-text-ion">SPHERE</span>
+                  <span className="gradient-text-ion aero-sphere-glow">SPHERE</span>
                 </h1>
               </motion.div>
             </div>
@@ -382,7 +574,7 @@ export default function LandingPage({ onLaunch }) {
               initial={{ opacity: 0, y: 30 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.9, delay: 0.8 }}
-              className="font-heading text-xl md:text-2xl text-text-secondary mb-4 max-w-2xl mx-auto font-light"
+              className="font-heading text-lg sm:text-xl md:text-2xl text-text-secondary mb-3 max-w-2xl mx-auto font-normal"
             >
               Real-time global flight intelligence
             </motion.p>
@@ -391,193 +583,106 @@ export default function LandingPage({ onLaunch }) {
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.7, delay: 1.0 }}
-              className="font-body text-base text-text-muted mb-10 max-w-xl mx-auto tracking-wide"
+              className="font-body text-base md:text-lg text-text-muted mb-8 md:mb-10 max-w-xl mx-auto leading-relaxed"
             >
-              Track every airborne aircraft on an immersive 3D globe.
-              Live ADS-B data. Cinematic visualization. Zero latency.
+              Track airborne aircraft worldwide on an interactive 3D globe with live ADS-B telemetry and airport boards.
             </motion.p>
 
-            {/* CTA Buttons */}
+            {/* Primary CTA Button */}
             <motion.div
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.7, delay: 1.2 }}
-              className="flex flex-col sm:flex-row gap-4 justify-center items-center"
+              className="flex justify-center items-center"
             >
-              <button onClick={onLaunch} className="btn-ion text-sm px-8 py-4">
-                <span className="flex items-center gap-2">
+              <button onClick={onLaunch} className="btn-ion px-8 py-3.5 md:px-9 md:py-4 w-full max-w-[285px] sm:w-auto sm:max-w-none flex justify-center whitespace-nowrap">
+                <span className="flex items-center justify-center gap-2.5">
                   Launch Global Tracker
-                  <ArrowRight size={14} />
-                </span>
-              </button>
-              <button onClick={handleDemoClick} className="btn-ghost text-sm px-8 py-4">
-                <span className="flex items-center gap-2">
-                  <Wind size={14} />
-                  Watch Demo
+                  <ArrowRight size={15} />
                 </span>
               </button>
             </motion.div>
-          </motion.div>
-
-          {/* Live aircraft visual elements */}
-          <motion.div
-            ref={demoPreviewRef}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ delay: 1.5, duration: 1.2 }}
-            className="mt-16 relative"
-          >
-            {/* HUD frame preview */}
-            <div className="glass border border-ion/20 rounded-2xl p-3 inline-block w-full max-w-2xl mx-auto overflow-hidden">
-              <div className="flex items-center gap-2 mb-3">
-                <div className="w-2.5 h-2.5 rounded-full bg-corona" />
-                <div className="w-2.5 h-2.5 rounded-full bg-ion opacity-50" />
-                <div className="w-2.5 h-2.5 rounded-full bg-plasma opacity-30" />
-                <span className="font-mono text-xs text-text-muted ml-2">AeroSphere // Global Tracker</span>
-                <span className="ml-auto flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-plasma animate-pulse" />
-                  <span className="font-mono text-xs text-plasma">LIVE</span>
-                </span>
-              </div>
-
-              {/* Mock HUD display */}
-              <div className="bg-space/80 rounded-xl h-48 relative overflow-hidden border border-horizon/40">
-                {/* Grid overlay */}
-                <div
-                  className="absolute inset-0 opacity-20"
-                  style={{
-                    backgroundImage: 'linear-gradient(rgba(0,212,255,0.3) 1px, transparent 1px), linear-gradient(90deg, rgba(0,212,255,0.3) 1px, transparent 1px)',
-                    backgroundSize: '40px 40px',
-                  }}
-                />
-
-                {/* Curved earth line */}
-                <svg className="absolute inset-0 w-full h-full" preserveAspectRatio="none">
-                  <defs>
-                    <radialGradient id="earthGlow" cx="50%" cy="100%">
-                      <stop offset="0%" stopColor="#0066FF" stopOpacity="0.4" />
-                      <stop offset="100%" stopColor="transparent" stopOpacity="0" />
-                    </radialGradient>
-                  </defs>
-                  <ellipse cx="50%" cy="110%" rx="60%" ry="50%" fill="url(#earthGlow)" />
-                  <path d="M -5% 75% Q 50% 55% 105% 75%" stroke="#00D4FF" strokeWidth="1" fill="none" opacity="0.4" />
-                </svg>
-
-                {/* Floating aircraft dots */}
-                {[
-                  { x: '20%', y: '35%', color: '#00D4FF' },
-                  { x: '55%', y: '25%', color: '#00FFD1' },
-                  { x: '75%', y: '50%', color: '#00D4FF' },
-                  { x: '40%', y: '60%', color: '#00FFD1' },
-                  { x: '85%', y: '30%', color: '#00D4FF' },
-                ].map((dot, i) => (
-                  <div
-                    key={i}
-                    className="absolute"
-                    style={{ left: dot.x, top: dot.y }}
-                  >
-                    <div
-                      className="w-2 h-2 rounded-full animate-ping"
-                      style={{ background: dot.color, animationDelay: `${i * 0.4}s`, animationDuration: '2.5s' }}
-                    />
-                    <div
-                      className="absolute inset-0.5 rounded-full"
-                      style={{ background: dot.color }}
-                    />
-                  </div>
-                ))}
-
-                {/* HUD data overlays */}
-                <div className="absolute top-3 left-3 font-mono text-xs text-ion space-y-0.5">
-                  <div className="hud-label">AIRCRAFT</div>
-                  <div className="hud-value">12,847</div>
-                </div>
-                <div className="absolute top-3 right-3 text-right font-mono text-xs space-y-0.5">
-                  <div className="hud-label">STATUS</div>
-                  <div className="text-plasma text-xs font-mono">TRACKING</div>
-                </div>
-                <div className="absolute bottom-3 left-3 font-mono text-xs text-text-muted">
-                  48.8°N  2.3°E  ALT 35,000 FT
-                </div>
-              </div>
-            </div>
-          </motion.div>
+          </div>
         </motion.div>
 
         {/* Scroll indicator */}
-        <motion.div
+        <motion.button
+          type="button"
+          onClick={() => scrollToSection('stats')}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          transition={{ delay: 2.2 }}
-          className="absolute bottom-8 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2"
+          transition={{ delay: 1.8 }}
+          className="relative z-10 mt-14 md:mt-20 flex flex-col items-center gap-1.5 bg-transparent border-none cursor-pointer"
         >
-          <span className="font-mono text-xs text-text-muted tracking-widest uppercase">Scroll to explore</span>
+          <span className="font-heading text-xs font-medium text-text-muted tracking-wider uppercase hover:text-ion transition-colors">Scroll to explore</span>
           <motion.div
-            animate={{ y: [0, 8, 0] }}
+            animate={{ y: [0, 6, 0] }}
             transition={{ repeat: Infinity, duration: 2, ease: 'easeInOut' }}
           >
-            <ChevronDown size={16} className="text-ion opacity-60" />
+            <ChevronDown size={16} className="text-ion opacity-75" />
           </motion.div>
-        </motion.div>
+        </motion.button>
       </section>
 
       {/* ── STATS SECTION ─────────────────────────────────────────────────── */}
-      <section className="stats-section relative z-10 py-20 px-6">
-        <div className="divider-ion mb-16" />
-        <div className="max-w-5xl mx-auto grid grid-cols-2 md:grid-cols-4 gap-6">
+      <section id="stats" ref={statsSectionRef} className="stats-section scroll-mt-24 relative z-10 py-12 md:py-20 px-4 md:px-6">
+        <div className="divider-ion mb-10 md:mb-14" />
+        <div className="max-w-6xl mx-auto grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4 md:gap-5 items-stretch">
           {stats.map((s, i) => (
-            <div key={i} className="stat-card glass rounded-2xl p-6 text-center border border-horizon/50 hover:border-ion/30 transition-all duration-300 group">
-              <AnimatedCounter to={s.to} suffix={s.suffix} />
-              <p className="font-heading text-xs text-text-muted mt-2 tracking-wider uppercase group-hover:text-text-secondary transition-colors">
+            <div key={i} className="stat-card h-full glass rounded-xl px-4 py-5 sm:px-5 sm:py-6 min-w-0 overflow-hidden flex flex-col items-center justify-center text-center border border-horizon/50 hover:border-ion/30 transition-colors duration-300 group">
+              <AnimatedCounter to={s.to} suffix={s.suffix} active={statsRevealed} />
+              <p className="font-heading text-[10.5px] sm:text-xs font-medium text-text-muted mt-2 tracking-wide uppercase group-hover:text-text-secondary transition-colors leading-snug">
                 {s.label}
               </p>
             </div>
           ))}
         </div>
-        <div className="divider-ion mt-16" />
+        <div className="divider-ion mt-10 md:mt-14" />
       </section>
 
       {/* ── FEATURES SECTION ──────────────────────────────────────────────── */}
-      <section className="features-section relative z-10 py-20 px-6">
+      <section id="features" className="features-section scroll-mt-24 relative z-10 py-12 md:py-20 px-4 md:px-6">
         <div className="max-w-6xl mx-auto">
-          <div className="text-center mb-16">
-            <p className="font-mono text-xs text-ion tracking-widest uppercase mb-3">Platform Capabilities</p>
-            <h2 className="font-display text-3xl md:text-4xl font-bold text-white mb-4" style={{ letterSpacing: '-0.02em' }}>
+          <div className="text-center mb-10 md:mb-14">
+            <p className="font-heading text-xs font-semibold text-ion tracking-wider uppercase mb-2.5">Platform Capabilities</p>
+            <h2 className="font-heading text-2xl sm:text-3xl md:text-4xl font-bold text-white mb-3.5 tracking-tight">
               Built for <span className="gradient-text-ion">Aviation Intelligence</span>
             </h2>
-            <p className="font-body text-text-secondary max-w-xl mx-auto text-lg">
-              Every pixel engineered for situational awareness at global scale.
+            <p className="font-body text-text-secondary max-w-xl mx-auto text-base md:text-lg leading-relaxed">
+              Live ADS-B telemetry, global airport boards, and responsive 3D cartography in one unified view.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-5">
             {features.map((feat, i) => {
               const Icon = feat.icon
               return (
                 <div
                   key={i}
-                  className="feature-card glass rounded-2xl p-7 border border-horizon/50 group hover:border-ion/30 transition-all duration-400 cursor-default"
+                  className="feature-card h-full glass rounded-xl p-6 md:p-7 border border-horizon/50 group hover:border-ion/30 transition-colors duration-300 flex flex-col"
                   style={{ '--feat-color': feat.color }}
                 >
                   <div
-                    className="w-12 h-12 rounded-xl flex items-center justify-center mb-5 transition-all duration-300 group-hover:scale-110"
+                    className="w-11 h-11 rounded-lg flex items-center justify-center mb-4 transition-transform duration-300 group-hover:scale-105"
                     style={{
                       background: `rgba(${feat.color === '#00D4FF' ? '0,212,255' : feat.color === '#00FFD1' ? '0,255,209' : feat.color === '#0066FF' ? '0,102,255' : '255,107,53'},0.1)`,
                       border: `1px solid ${feat.color}25`,
                     }}
                   >
-                    <Icon size={22} style={{ color: feat.color }} />
+                    <Icon size={21} style={{ color: feat.color }} />
                   </div>
-                  <h3 className="font-heading text-lg font-semibold text-white mb-3">{feat.title}</h3>
-                  <p className="font-body text-text-secondary text-sm leading-relaxed">{feat.body}</p>
+                  <h3 className="font-heading text-lg font-semibold text-white mb-2">{feat.title}</h3>
+                  <p className="font-body text-text-secondary text-[15px] leading-relaxed flex-1">{feat.body}</p>
 
-                  <div
-                    className="mt-5 flex items-center gap-2 text-xs font-mono opacity-0 group-hover:opacity-100 transition-opacity duration-300"
+                  <button
+                    type="button"
+                    onClick={() => setActiveFeature(feat)}
+                    className="mt-4 inline-flex items-center gap-1.5 text-xs font-heading font-semibold tracking-wide opacity-90 md:opacity-60 md:group-hover:opacity-100 focus:opacity-100 transition-opacity duration-200 bg-transparent border-none p-0 cursor-pointer self-start"
                     style={{ color: feat.color }}
                   >
                     <span>Learn more</span>
                     <ArrowRight size={12} />
-                  </div>
+                  </button>
                 </div>
               )
             })}
@@ -586,32 +691,32 @@ export default function LandingPage({ onLaunch }) {
       </section>
 
       {/* ── HOW IT WORKS ──────────────────────────────────────────────────── */}
-      <section className="relative z-10 py-20 px-6">
+      <section id="how-it-works" className="scroll-mt-24 relative z-10 py-12 md:py-20 px-4 md:px-6">
         <div className="max-w-4xl mx-auto">
-          <p className="font-mono text-xs text-ion tracking-widest uppercase mb-3 text-center">How It Works</p>
-          <h2 className="font-display text-3xl font-bold text-center text-white mb-16" style={{ letterSpacing: '-0.02em' }}>
+          <p className="font-heading text-xs font-semibold text-ion tracking-wider uppercase mb-2.5 text-center">How It Works</p>
+          <h2 className="font-heading text-2xl md:text-3xl font-bold text-center text-white mb-10 md:mb-14 tracking-tight">
             From Orbit to Your Screen
           </h2>
 
           <div className="space-y-0">
             {[
-              { step: '01', title: 'ADS-B Transponders', desc: 'Aircraft broadcast their position, altitude, and velocity 1,000× per second via ADS-B transponders operating at 1090 MHz.' },
-              { step: '02', title: 'Ground Receiver Network', desc: '6,000+ OpenSky receivers worldwide capture transponder signals and relay them to our aggregation servers in real time.' },
-              { step: '03', title: 'Data Pipeline', desc: 'Raw state vectors are parsed, filtered, and cached. Our backend delivers clean, structured data to the AeroSphere frontend.' },
-              { step: '04', title: 'Cinematic Visualization', desc: 'Interactive 3D globe renders aircraft in real time with smooth interpolation, custom HUD overlays, and telemetry panels.' },
+              { step: '01', title: 'ADS-B Transponders', desc: 'Aircraft broadcast their position, altitude, and velocity via ADS-B transponders operating at 1090 MHz.' },
+              { step: '02', title: 'Telemetry Feed Network', desc: 'Global OpenSky Network receivers and regional adsb.fi feeds capture transponder signals and relay them to our backend.' },
+              { step: '03', title: 'Data Pipeline', desc: 'Raw state vectors are parsed, validated, and streamed live via Server-Sent Events to the AeroSphere frontend.' },
+              { step: '04', title: 'Interactive Globe Visualization', desc: 'The 3D map renders live aircraft, verified Pink/Blue routes, airport boards, and real-time telemetry panels.' },
             ].map((item, i, arr) => (
-              <div key={i} className="flex gap-6 md:gap-10 group">
+              <div key={i} className="flex gap-4 md:gap-8 group">
                 <div className="flex flex-col items-center">
-                  <div className="w-12 h-12 rounded-xl glass-bright flex items-center justify-center font-display text-sm font-bold text-ion shrink-0 group-hover:glow-ion transition-all duration-300">
+                  <div className="w-10 h-10 md:w-11 md:h-11 rounded-lg glass-bright flex items-center justify-center font-mono text-xs md:text-sm font-semibold text-ion shrink-0 transition-colors duration-200">
                     {item.step}
                   </div>
                   {i < arr.length - 1 && (
-                    <div className="w-px flex-1 my-3" style={{ background: 'linear-gradient(180deg, rgba(0,212,255,0.4), transparent)' }} />
+                    <div className="w-px flex-1 my-2.5" style={{ background: 'linear-gradient(180deg, rgba(0,212,255,0.35), transparent)' }} />
                   )}
                 </div>
-                <div className="pb-10 pt-2">
-                  <h3 className="font-heading text-lg font-semibold text-white mb-2">{item.title}</h3>
-                  <p className="font-body text-text-secondary leading-relaxed">{item.desc}</p>
+                <div className="pb-8 md:pb-9 pt-1 min-w-0">
+                  <h3 className="font-heading text-base md:text-lg font-semibold text-white mb-1.5">{item.title}</h3>
+                  <p className="font-body text-[15px] md:text-base text-text-secondary leading-relaxed">{item.desc}</p>
                 </div>
               </div>
             ))}
@@ -620,30 +725,25 @@ export default function LandingPage({ onLaunch }) {
       </section>
 
       {/* ── CTA SECTION ───────────────────────────────────────────────────── */}
-      <section className="cta-section relative z-10 py-24 px-6">
+      <section className="cta-section relative z-10 py-14 md:py-20 px-4 md:px-6">
         <div
-          className="max-w-4xl mx-auto rounded-3xl p-12 text-center relative overflow-hidden"
+          className="max-w-4xl mx-auto rounded-2xl p-8 sm:p-10 md:p-12 text-center relative overflow-hidden"
           style={{
-            background: 'linear-gradient(135deg, rgba(0,102,255,0.15) 0%, rgba(0,212,255,0.1) 50%, rgba(0,255,209,0.08) 100%)',
+            background: 'linear-gradient(135deg, rgba(0,102,255,0.14) 0%, rgba(0,212,255,0.08) 55%, rgba(0,255,209,0.06) 100%)',
             border: '1px solid rgba(0,212,255,0.2)',
           }}
         >
-          {/* Background decorations */}
-          <div className="absolute -top-20 -right-20 w-64 h-64 rounded-full opacity-10" style={{ background: 'radial-gradient(circle, #00D4FF, transparent)' }} />
-          <div className="absolute -bottom-20 -left-20 w-64 h-64 rounded-full opacity-10" style={{ background: 'radial-gradient(circle, #0066FF, transparent)' }} />
-
           <div className="relative z-10">
-            <p className="font-mono text-xs text-plasma tracking-widest uppercase mb-4">Ready for Liftoff?</p>
-            <h2 className="font-display text-4xl md:text-5xl font-black text-white mb-6" style={{ letterSpacing: '-0.03em' }}>
-              See the World
-              <br />
+            <p className="font-heading text-xs font-semibold text-plasma tracking-wider uppercase mb-3">Ready to Explore?</p>
+            <h2 className="font-heading text-3xl sm:text-4xl md:text-5xl font-bold text-white mb-4 tracking-tight">
+              See the World{' '}
               <span className="gradient-text-ion">In Motion</span>
             </h2>
-            <p className="font-body text-text-secondary text-lg mb-10 max-w-md mx-auto">
-              Launch the 3D tracker and watch 10,000+ aircraft paint their paths across the globe.
+            <p className="font-body text-text-secondary text-base md:text-lg mb-8 max-w-md mx-auto leading-relaxed">
+              Launch the 3D tracker and follow live aircraft across global corridors in real time.
             </p>
-            <button onClick={onLaunch} className="btn-ion px-12 py-5 text-base">
-              <span className="flex items-center gap-3">
+            <button onClick={onLaunch} className="btn-ion px-8 sm:px-10 py-3.5 sm:py-4 text-sm sm:text-base whitespace-nowrap max-w-full">
+              <span className="flex items-center justify-center gap-2.5">
                 Open AeroSphere Globe
                 <Globe size={18} />
               </span>
@@ -653,22 +753,122 @@ export default function LandingPage({ onLaunch }) {
       </section>
 
       {/* ── FOOTER ────────────────────────────────────────────────────────── */}
-      <footer className="relative z-10 py-10 px-6 border-t border-horizon/40">
-        <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-6">
-          <div className="flex items-center gap-3">
-            <Navigation size={16} className="text-ion" />
-            <span className="font-display text-sm font-bold tracking-widest">
+      <footer className="relative z-10 py-8 md:py-10 px-4 md:px-6 border-t border-horizon/40">
+        <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-4 md:gap-6">
+          <div className="flex items-center gap-2.5">
+            <Navigation size={15} className="text-ion" />
+            <span className="font-display text-sm font-bold tracking-wider">
               AERO<span className="text-ion">SPHERE</span>
             </span>
           </div>
-          <p className="font-mono text-xs text-text-muted text-center">
-            Flight data provided by OpenSky Network · 3D Rendering by WebGL / Three.js
+          <p className="font-heading text-xs text-text-muted text-center tracking-wide">
+            Flight telemetry by OpenSky Network &amp; adsb.fi · Maps &amp; 3D Globe by MapTiler / MapLibre GL
           </p>
-          <p className="font-mono text-xs text-text-muted">
-            © {new Date().getFullYear()} AeroSphere
+          <p className="font-heading text-xs text-text-muted tracking-wide text-center md:text-right">
+            Made by{' '}
+            <a
+              href="https://myportfolio-rahuldebnath.vercel.app"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-ion hover:text-plasma font-semibold tracking-wider underline-offset-4 hover:underline transition-colors"
+            >
+              RAHUL DEBNATH
+            </a>
+            {' '}· © {new Date().getFullYear()} AeroSphere
           </p>
         </div>
       </footer>
+
+      {/* ── FEATURE SPOTLIGHT MODAL ───────────────────────────────────────── */}
+      <AnimatePresence>
+        {activeFeature && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setActiveFeature(null)}
+            className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="feature-modal-title"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ duration: 0.2 }}
+              onClick={(e) => e.stopPropagation()}
+              className="glass rounded-2xl p-6 sm:p-7 max-w-lg w-full border border-ion/30 shadow-2xl relative text-left"
+            >
+              <button
+                type="button"
+                aria-label="Close capability details"
+                onClick={() => setActiveFeature(null)}
+                className="absolute top-4 right-4 w-8 h-8 rounded-full flex items-center justify-center border border-ion/30 bg-ion/10 text-ion hover:bg-ion/20 transition-colors cursor-pointer"
+              >
+                <X size={15} />
+              </button>
+
+              <div className="flex items-center gap-3.5 mb-4 pr-10">
+                <div
+                  className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0"
+                  style={{
+                    background: `rgba(${activeFeature.color === '#00D4FF' ? '0,212,255' : activeFeature.color === '#00FFD1' ? '0,255,209' : activeFeature.color === '#0066FF' ? '0,102,255' : '255,107,53'},0.14)`,
+                    border: `1px solid ${activeFeature.color}40`,
+                  }}
+                >
+                  <activeFeature.icon size={22} style={{ color: activeFeature.color }} />
+                </div>
+                <div>
+                  <p className="font-mono text-[10px] tracking-widest uppercase text-text-muted">Platform Capability</p>
+                  <h3 id="feature-modal-title" className="font-heading text-xl font-bold text-white">
+                    {activeFeature.title}
+                  </h3>
+                </div>
+              </div>
+
+              <p className="font-body text-text-secondary text-sm sm:text-base leading-relaxed mb-5">
+                {activeFeature.body}
+              </p>
+
+              <ul className="space-y-2.5 mb-6">
+                {activeFeature.highlights?.map((item, idx) => (
+                  <li key={idx} className="flex items-start gap-2.5 text-sm font-body text-text-primary">
+                    <span
+                      className="w-1.5 h-1.5 rounded-full mt-2 shrink-0"
+                      style={{ background: activeFeature.color }}
+                    />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+
+              <div className="flex items-center justify-end gap-3 pt-2 border-t border-horizon/40">
+                <button
+                  type="button"
+                  onClick={() => setActiveFeature(null)}
+                  className="px-4 py-2 rounded-lg text-xs font-mono text-text-secondary hover:text-white bg-white/5 border border-white/10 transition-colors cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveFeature(null)
+                    onLaunch()
+                  }}
+                  className="btn-ion px-5 py-2.5 text-xs"
+                >
+                  <span className="flex items-center gap-2">
+                    Launch Global Tracker
+                    <ArrowRight size={13} />
+                  </span>
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   )
 }

@@ -13,7 +13,7 @@ async function runTestSuite() {
   console.log('============================================================\n')
 
   let passedCount = 0
-  const totalTests = 17
+  const totalTests = 24
 
   function recordPass(testNum, desc) {
     passedCount++
@@ -113,19 +113,19 @@ async function runTestSuite() {
   recordPass(5, 'Aircraft becomes STALE after >30 seconds age')
 
   // ------------------------------------------------------------------------
-  // TEST 6 & 7: Aircraft becomes EXPIRED after >90 seconds and is removed
+  // TEST 6 & 7: Aircraft becomes EXPIRED after >300 seconds (5m) and is removed
   // ------------------------------------------------------------------------
-  const future95s = (store.getAircraft('400a0b').metadata.timestamp) + 95_000
+  const future305s = (store.getAircraft('400a0b').metadata.timestamp) + 305_000
   let removeEmitted = false
   store.once('aircraft_remove', ({ icao24 }) => {
     if (icao24 === '400a0b') removeEmitted = true
   })
 
-  const evalResult = store.evaluateFreshness(future95s)
+  const evalResult = store.evaluateFreshness(future305s)
   assert.strictEqual(evalResult.expiredRemoved, 1, 'Freshness engine must evict expired aircraft')
   assert.strictEqual(store.getAircraft('400a0b'), null, 'Expired aircraft must be purged from map')
   assert.strictEqual(store.getCount(), 0, 'Store count must be 0 after eviction')
-  recordPass(6, 'Aircraft exceeds 90s freshness limit')
+  recordPass(6, 'Aircraft exceeds 300s freshness limit')
   assert.ok(removeEmitted, 'Removal event must be emitted')
   recordPass(7, 'Expired aircraft is removed and emit event triggered')
 
@@ -215,8 +215,8 @@ async function runTestSuite() {
   // ------------------------------------------------------------------------
   // TEST 11: All aircraft expiration produces UNAVAILABLE
   // ------------------------------------------------------------------------
-  // Age all aircraft past 90s
-  outageStore.evaluateFreshness(Date.now() + 100_000)
+  // Age all aircraft past 300s expiry grace horizon
+  outageStore.evaluateFreshness(Date.now() + 310_000)
   assert.strictEqual(outageStore.getCount(), 0, 'All aircraft must be expired')
   assert.strictEqual(outageStore.getGlobalStatus(), FEED_STATUS.UNAVAILABLE, 'Status must transition to UNAVAILABLE when all flights expire')
   recordPass(11, 'Expiration of all aircraft produces UNAVAILABLE feed status with 0 aircraft')
@@ -335,7 +335,184 @@ async function runTestSuite() {
   assert.strictEqual(testSse.getClientCount(), 0, 'Client count should be 0 after close event')
   recordPass(17, 'SSE client cleanup works on disconnect (zero memory leaks)')
 
+  // ------------------------------------------------------------------------
+  // TEST 18: Already-expired OpenSky records (>180s) rejected on ingest
+  // ------------------------------------------------------------------------
+  const expiryGuardStore = new LiveAircraftStore({ providerName: 'opensky' })
+  const staleNow = Date.now()
+  const preExpired = expiryGuardStore.upsertAircraft({
+    icao24: 'dead01',
+    callsign: 'OLD999',
+    lat: 20.0,
+    lng: 77.0,
+    lastSeen: staleNow - (FRESHNESS.EXPIRY_AGE_MS + 10_000),
+  }, 'opensky', staleNow)
+  assert.strictEqual(preExpired, null, 'Already-expired contacts must never enter store')
+  assert.strictEqual(expiryGuardStore.getCount(), 0, 'Store must remain empty when ingesting expired contacts')
+  recordPass(18, 'Already-expired OpenSky contacts are rejected on ingest (zero 5s pop-in/purge churn)')
+
+  // ------------------------------------------------------------------------
+  // TEST 19: Active aircraft with temporary missing GPS retains verified fix as STALE
+  // ------------------------------------------------------------------------
+  expiryGuardStore.upsertAircraft({
+    icao24: 'actv01',
+    callsign: 'IGO123',
+    lat: 19.1,
+    lng: 72.9,
+    lastSeen: staleNow - 5_000,
+  }, 'opensky', staleNow)
+  const missingGpsUpdate = expiryGuardStore.upsertAircraft({
+    icao24: 'actv01',
+    callsign: 'IGO123',
+    lat: null,
+    lng: null,
+    lastSeen: staleNow,
+  }, 'opensky', staleNow)
+  assert.ok(missingGpsUpdate, 'Active flight with missing GPS scan must remain tracked')
+  assert.strictEqual(missingGpsUpdate.lat, 19.1, 'Retains last verified latitude')
+  assert.strictEqual(missingGpsUpdate.lng, 72.9, 'Retains last verified longitude')
+  assert.strictEqual(missingGpsUpdate.dataStatus, 'STALE', 'Missing GPS fallback is cleanly marked STALE')
+  recordPass(19, 'Temporary missing coordinates keep tracked flight at verified fix as STALE')
+
+  // ------------------------------------------------------------------------
+  // TEST 20: Batch SSE delivery (batch_update + batch_remove)
+  // ------------------------------------------------------------------------
+  const batchSse = new SSEManager(expiryGuardStore)
+  const batchChunks = []
+  const batchMockReq = new EventEmitter()
+  batchSse.handleStreamConnection(batchMockReq, {
+    writeHead: () => {},
+    write: (c) => batchChunks.push(c),
+    end: () => {},
+  })
+  const bNow = Date.now()
+  expiryGuardStore.ingestBatch([
+    { icao24: 'b001', callsign: 'BAT1', lat: 10, lng: 20, lastSeen: bNow },
+    { icao24: 'b002', callsign: 'BAT2', lat: 11, lng: 21, lastSeen: bNow },
+  ], 'opensky', bNow)
+  const batchOut = batchChunks.join('')
+  assert.ok(batchOut.includes('event: batch_update'), 'ingestBatch must deliver single batch_update SSE event')
+  assert.strictEqual(batchOut.includes('event: aircraft_update'), false, 'ingestBatch must not flood single aircraft_update events')
+
+  expiryGuardStore.evaluateFreshness(bNow + FRESHNESS.EXPIRY_AGE_MS + 5_000)
+  const removeOut = batchChunks.join('')
+  assert.ok(removeOut.includes('event: batch_remove'), 'evaluateFreshness must emit batched batch_remove SSE event')
+  batchMockReq.emit('close')
+  batchSse.stopHeartbeat()
+  batchSse.closeAll()
+  expiryGuardStore.removeAllListeners()
+  recordPass(20, 'ingestBatch and expiry sweeps deliver atomic batch_update and batch_remove SSE frames')
+
+  // ------------------------------------------------------------------------
+  // TEST 21: adsb.fi provider mapping + DOC8643 aircraft model lookup
+  // ------------------------------------------------------------------------
+  const { AdsbFiProvider } = await import('../src/services/providers/adsbFiProvider.js')
+  const fi = new AdsbFiProvider()
+  const nowMs = Date.now()
+  const mappedFi = fi.mapAircraftRecord({
+    hex: '800b9a',
+    flight: 'AXB116  ',
+    r: 'VT-GHB',
+    t: 'B738',
+    alt_baro: 22225,
+    gs: 423.7,
+    track: 345.37,
+    baro_rate: -704,
+    squawk: '1760',
+    lat: 29.96,
+    lon: 75.41,
+    seen_pos: 0.5,
+  }, nowMs)
+  assert.ok(mappedFi, 'Valid adsb.fi aircraft must map cleanly')
+  assert.strictEqual(mappedFi.registration, 'VT-GHB')
+  assert.strictEqual(mappedFi.aircraftType, 'B738')
+  assert.strictEqual(mappedFi.aircraftModel, 'Boeing 737-800')
+  assert.strictEqual(fi.mapAircraftRecord({ hex: '~2b1234', lat: 10, lon: 20 }, nowMs), null, 'Non-ICAO TIS-B ~hex must be rejected')
+  recordPass(21, 'adsb.fi booster maps genuine registration/type/DOC8643 model and rejects synthetic ~hex')
+
+  // ------------------------------------------------------------------------
+  // TEST 22: Community route corridor plausibility & stopover support
+  // ------------------------------------------------------------------------
+  const { isCommunityRoutePlausible } = await import('../src/services/routeResolver.js')
+  const blr = { lat: 13.1986, lng: 77.7066 }
+  const vga = { lat: 16.5304, lng: 80.7968 }
+  const del = { lat: 28.5665, lng: 77.1031 }
+  const idr = { lat: 22.7217, lng: 75.8011 }
+  const bom = { lat: 19.0887, lng: 72.8679 }
+  const lhr = { lat: 51.4706, lng: -0.4619 }
+  const dxb = { lat: 25.2528, lng: 55.3644 }
+  const syd = { lat: -33.9461, lng: 151.1772 }
+
+  assert.strictEqual(
+    isCommunityRoutePlausible(blr, vga, null, { lat: 14.55, lng: 79.84, heading: 35, speedKts: 220 }),
+    true,
+    'Active flight inside BLR->VGA corridor must pass validation'
+  )
+  assert.strictEqual(
+    isCommunityRoutePlausible(idr, bom, null, { lat: 26.5, lng: 88.2, heading: 90, speedKts: 420 }),
+    false,
+    'Off-corridor community route (IDR->BOM while plane over East India) must be rejected'
+  )
+  assert.strictEqual(
+    isCommunityRoutePlausible(blr, del, null, { lat: 21.1, lng: 79.1, heading: 180, speedKts: 440 }),
+    false,
+    'Swapped return-leg direction mid-cruise heading South toward BLR must be rejected'
+  )
+  assert.strictEqual(
+    isCommunityRoutePlausible(lhr, syd, dxb, { lat: 5.0, lng: 100.0, heading: 130, speedKts: 480 }),
+    true,
+    'Multi-leg stopover route (LHR->DXB->SYD) on second leg must validate cleanly'
+  )
+  recordPass(22, 'Community route corridor & heading plausibility rejects stale/swapped routes and validates stopovers')
+
+  // ------------------------------------------------------------------------
+  // TEST 23: Country resolver + adsb.fi recovery clears 429 error cleanly
+  // ------------------------------------------------------------------------
+  const { resolveCountry } = await import('../src/services/countryResolver.js')
+  assert.strictEqual(resolveCountry('800b9a', 'VT-GHB'), 'India')
+  assert.strictEqual(resolveCountry('a00123', 'N123AA'), 'United States')
+  assert.strictEqual(resolveCountry('400a0b', 'G-EUUI'), 'United Kingdom')
+  assert.strictEqual(resolveCountry('89630e', null), 'United Arab Emirates')
+
+  const recStore = new LiveAircraftStore({ providerName: 'opensky' })
+  recStore.handleProviderError(new Error('Request failed with status code 429'), 'opensky')
+  assert.strictEqual(recStore.getLastError(), 'Request failed with status code 429')
+  recStore.ingestBatch([
+    { icao24: '800b9a', callsign: 'AXB116', lat: 28.5, lng: 77.1, originCountry: 'India', lastSeen: Date.now() },
+  ], 'adsb.fi', Date.now(), { recoveryMode: true })
+  assert.strictEqual(recStore.getLastError(), null, 'Recovery batch must clear prior 429 error')
+  assert.strictEqual(recStore.getGlobalStatus(), FEED_STATUS.LIVE)
+  assert.strictEqual(recStore.getProviderName(), 'adsb.fi')
+  recordPass(23, 'Country resolver & adsb.fi recovery clears 429 DEGRADED error and restores LIVE status')
+
+  // ------------------------------------------------------------------------
+  // TEST 24: Detailed server-side track history preserves holding circles (>15 SSE fixes)
+  // ------------------------------------------------------------------------
+  const trackTestStore = new LiveAircraftStore({ providerName: 'adsb.fi' })
+  const baseT = Date.now() - 120_000
+  for (let i = 0; i < 45; i++) {
+    const theta = (i / 45) * Math.PI * 2
+    trackTestStore.upsertAircraft({
+      icao24: 'c1rc1e',
+      callsign: 'ORBIT1',
+      lat: 51.5 + Math.sin(theta) * 0.12,
+      lng: -0.2 + Math.cos(theta) * 0.15,
+      altitude: 3000,
+      speed: 140,
+      lastSeen: baseT + i * 2000,
+    })
+  }
+  const trackedAc = trackTestStore.getAircraft('c1rc1e')
+  const detailedTrack = trackTestStore.getTrackHistory('c1rc1e')
+  assert.strictEqual(trackedAc.positionHistory.length, FRESHNESS.MAX_POSITION_HISTORY, 'SSE payload positionHistory stays bounded at 15')
+  assert.strictEqual(detailedTrack.length, 45, 'Server detailed trackStore preserves all 45 circle waypoints')
+  trackTestStore.removeAircraft('c1rc1e')
+  assert.strictEqual(trackTestStore.getTrackHistory('c1rc1e').length, 0, 'Eviction cleans up detailed track buffer')
+  recordPass(24, 'Detailed server-side trackStore captures full circles while keeping SSE positionHistory bounded')
+
   // Teardown all instances, intervals, and listeners
+  trackTestStore.removeAllListeners()
+  recStore.removeAllListeners()
   testSse.stopHeartbeat()
   testSse.closeAll()
   sseManager.stopHeartbeat()

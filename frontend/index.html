@@ -3,7 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <script>
+      try {
+        var t = localStorage.getItem('aerosphere-theme');
+        document.documentElement.dataset.theme = t === 'solid-light' ? 'solid-light' : 'translucent';
+      } catch (e) {
+        document.documentElement.dataset.theme = 'translucent';
+      }
+    </script>
     <title>AeroSphere — Real-Time Global Flight Intelligence</title>
     <meta name="description" content="Track every aircraft in real time on an immersive 3D globe." />
     <link rel="preconnect" href="https://fonts.googleapis.com" />

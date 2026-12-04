@@ -2,6 +2,10 @@
 
 import axios from 'axios'
 import { resolveAirport } from './airportService.js'
+import { resolveAircraftType } from './aircraftTypeResolver.js'
+import { adsbFiProvider } from './providers/adsbFiProvider.js'
+import { providerManager } from './providers/index.js'
+import { liveAircraftStore } from './liveAircraftStore.js'
 
 /*
 |--------------------------------------------------------------------------
@@ -17,6 +21,12 @@ const routeCache = new Map()
 const MAX_CACHE_SIZE = 2000
 const ACTIVE_ROUTE_TTL_MS = 4 * 60 * 60 * 1000 // 4 hours
 const NEGATIVE_ROUTE_TTL_MS = 30 * 60 * 1000   // 30 minutes
+const AERODATABOX_BACKOFF_MS = 2 * 60 * 1000   // 2m backoff after 403/429 before retrying AeroDataBox
+const openskyTrackCache = new Map()
+const MAX_TRACK_CACHE_SIZE = 500
+const TRACK_CACHE_TTL_MS = 20_000              // 20s cache for OpenSky /tracks/all lookbacks
+
+let aeroDataBoxBlockedUntil = 0
 
 /**
  * Prunes expired or excess entries from the cache when capacity is reached.
@@ -63,9 +73,17 @@ function validateCallsign(callsign) {
 function normalizeAirportData(rawAirport) {
   if (!rawAirport) return null
 
-  // Raw airport can be an object with { icao, iata, name, municipality, location } or string code
-  const icao = (typeof rawAirport === 'string' ? rawAirport : (rawAirport.icao || rawAirport.ident))?.toUpperCase()?.trim() || null
-  const iata = (typeof rawAirport === 'string' ? rawAirport : (rawAirport.iata || rawAirport.iataCode))?.toUpperCase()?.trim() || null
+  const icao = (
+    typeof rawAirport === 'string'
+      ? rawAirport
+      : (rawAirport.icao || rawAirport.icao_code || rawAirport.ident)
+  )?.toUpperCase()?.trim() || null
+
+  const iata = (
+    typeof rawAirport === 'string'
+      ? rawAirport
+      : (rawAirport.iata || rawAirport.iata_code || rawAirport.iataCode)
+  )?.toUpperCase()?.trim() || null
 
   // 1. Check local authoritative airport database
   const localMatch = resolveAirport(icao) || resolveAirport(iata)
@@ -82,15 +100,19 @@ function normalizeAirportData(rawAirport) {
   }
 
   // 2. If not in local database, check if provider supplied valid coordinates
-  if (typeof rawAirport === 'object' && rawAirport.location?.lat != null && rawAirport.location?.lon != null) {
-    return {
-      icao: icao || 'UNKNOWN',
-      iata: iata || null,
-      name: rawAirport.name || 'Airport',
-      city: rawAirport.municipalityName || rawAirport.city || null,
-      country: rawAirport.countryCode || null,
-      lat: Number(rawAirport.location.lat),
-      lng: Number(rawAirport.location.lon),
+  if (typeof rawAirport === 'object') {
+    const rawLat = rawAirport.location?.lat ?? rawAirport.latitude ?? rawAirport.lat
+    const rawLng = rawAirport.location?.lon ?? rawAirport.location?.lng ?? rawAirport.longitude ?? rawAirport.lng
+    if (rawLat != null && rawLng != null && Number.isFinite(Number(rawLat)) && Number.isFinite(Number(rawLng))) {
+      return {
+        icao: icao || 'UNKNOWN',
+        iata: iata || null,
+        name: rawAirport.name || 'Airport',
+        city: rawAirport.municipalityName || rawAirport.municipality || rawAirport.city || null,
+        country: rawAirport.countryCode || rawAirport.country_iso_name || rawAirport.country_name || null,
+        lat: Number(rawLat),
+        lng: Number(rawLng),
+      }
     }
   }
 
@@ -98,70 +120,202 @@ function normalizeAirportData(rawAirport) {
 }
 
 /**
- * Resolves genuine route and schedule information for a flight by callsign.
- *
- * Checks in-memory cache first:
- *   - HIT -> returns cached route immediately (0 network calls, 0 latency)
- *   - MISS -> calls AeroDataBox /flights/callsign/{callsign}
- *
- * Gracefully handles missing API keys, network errors, 404s, 429s, and 500s.
- * Never crashes the backend. Never invents routes or airport coordinates.
+ * Selects the most relevant/active leg when AeroDataBox returns an array of legs.
  */
-export async function resolveRoute(rawCallsign) {
-  const callsign = validateCallsign(rawCallsign)
-  if (!callsign) {
-    return {
-      callsign: rawCallsign || 'INVALID',
-      routeStatus: 'unavailable',
-      departureAirport: null,
-      arrivalAirport: null,
-      aircraftModel: null,
-      scheduledDeparture: null,
-      scheduledArrival: null,
-      dataSource: 'none',
-      message: 'Invalid callsign format',
-    }
-  }
+function pickBestAeroDataBoxFlight(rawData) {
+  if (!Array.isArray(rawData)) return rawData || null
+  if (rawData.length === 0) return null
+  if (rawData.length === 1) return rawData[0]
+
+  const enRoute = rawData.find(f => f?.status === 'EnRoute' || f?.status === 'Departed')
+  if (enRoute) return enRoute
 
   const now = Date.now()
+  let best = rawData[0]
+  let bestDiff = Infinity
 
-  // ── 1. CHECK CACHE ────────────────────────────────────────────────────────
-  const cached = routeCache.get(callsign)
-  if (cached && now < cached.expiresAt) {
-    return cached.data
+  for (const leg of rawData) {
+    const ts = leg?.departure?.scheduledTime?.utc || leg?.departure?.scheduledTimeUtc
+    const ms = ts ? Date.parse(ts) : NaN
+    if (!isNaN(ms)) {
+      const diff = Math.abs(now - ms)
+      if (diff < bestDiff) {
+        bestDiff = diff
+        best = leg
+      }
+    }
   }
 
-  // ── 2. CHECK API CREDENTIALS ──────────────────────────────────────────────
-  const apiKey = process.env.AERODATABOX_API_KEY
-  const apiHost = process.env.AERODATABOX_API_HOST || 'aerodatabox.p.rapidapi.com'
+  return best
+}
 
-  if (!apiKey || apiKey.startsWith('your_')) {
-    // Graceful fallback when API key is not configured
-    const unavailableResponse = {
-      callsign,
-      routeStatus: 'unavailable',
-      departureAirport: null,
-      arrivalAirport: null,
-      aircraftModel: null,
-      scheduledDeparture: null,
-      scheduledArrival: null,
-      dataSource: 'aerodatabox',
-      message: 'Route provider credentials not configured',
+function getAirportKey(ap) {
+  if (!ap) return null
+  return (ap.icao || ap.iata || '').toUpperCase().trim() || null
+}
+
+/**
+ * Extracts a connected multi-leg stopover chain if AeroDataBox returns sequential
+ * connecting legs (layover <= 6 hours) for the same flight.
+ */
+function extractAeroDataBoxChain(rawData, selectedLeg) {
+  if (!Array.isArray(rawData) || rawData.length < 2 || !selectedLeg) {
+    return null
+  }
+
+  const selDep = normalizeAirportData(selectedLeg.departure?.airport || selectedLeg.departureAirport)
+  const selArr = normalizeAirportData(selectedLeg.arrival?.airport || selectedLeg.arrivalAirport)
+  const selDepKey = getAirportKey(selDep)
+  const selArrKey = getAirportKey(selArr)
+  if (!selDepKey || !selArrKey) return null
+
+  const selDepMs = Date.parse(selectedLeg.departure?.scheduledTime?.utc || selectedLeg.departure?.scheduledTimeUtc || '')
+  const selArrMs = Date.parse(selectedLeg.arrival?.scheduledTime?.utc || selectedLeg.arrival?.scheduledTimeUtc || '')
+  const MAX_LAYOVER_MS = 6 * 60 * 60 * 1000
+
+  for (const other of rawData) {
+    if (!other || other === selectedLeg) continue
+    const oDep = normalizeAirportData(other.departure?.airport || other.departureAirport)
+    const oArr = normalizeAirportData(other.arrival?.airport || other.arrivalAirport)
+    const oDepKey = getAirportKey(oDep)
+    const oArrKey = getAirportKey(oArr)
+    if (!oDepKey || !oArrKey) continue
+
+    const oDepMs = Date.parse(other.departure?.scheduledTime?.utc || other.departure?.scheduledTimeUtc || '')
+    const oArrMs = Date.parse(other.arrival?.scheduledTime?.utc || other.arrival?.scheduledTimeUtc || '')
+
+    // Case 1: selectedLeg is Leg 1 (selDep -> selArr), other is Leg 2 (oDep === selArr -> oArr)
+    if (selArrKey === oDepKey && selDepKey !== oArrKey) {
+      const gapOk = isNaN(selArrMs) || isNaN(oDepMs) || (oDepMs >= selArrMs - 30 * 60_000 && (oDepMs - selArrMs) <= MAX_LAYOVER_MS)
+      if (gapOk) {
+        return {
+          departureAirport: selDep,
+          stopoverAirport: selArr,
+          arrivalAirport: oArr,
+          scheduledDeparture: selectedLeg.departure?.scheduledTime?.utc || selectedLeg.departure?.scheduledTimeUtc || null,
+          scheduledArrival: other.arrival?.scheduledTime?.utc || other.arrival?.scheduledTimeUtc || null,
+        }
+      }
     }
 
-    // Cache negative response for 30 minutes to prevent log spamming
-    pruneCacheIfNeeded()
-    routeCache.set(callsign, {
-      data: unavailableResponse,
-      expiresAt: now + NEGATIVE_ROUTE_TTL_MS,
-    })
-
-    return unavailableResponse
+    // Case 2: other is Leg 1 (oDep -> oArr), selectedLeg is Leg 2 (selDep === oArr -> selArr)
+    if (oArrKey === selDepKey && oDepKey !== selArrKey) {
+      const gapOk = isNaN(oArrMs) || isNaN(selDepMs) || (selDepMs >= oArrMs - 30 * 60_000 && (selDepMs - oArrMs) <= MAX_LAYOVER_MS)
+      if (gapOk) {
+        return {
+          departureAirport: oDep,
+          stopoverAirport: selDep,
+          arrivalAirport: selArr,
+          scheduledDeparture: other.departure?.scheduledTime?.utc || other.departure?.scheduledTimeUtc || null,
+          scheduledArrival: selectedLeg.arrival?.scheduledTime?.utc || selectedLeg.arrival?.scheduledTimeUtc || null,
+        }
+      }
+    }
   }
 
-  // ── 3. QUERY EXTERNAL PROVIDER (AeroDataBox) ──────────────────────────────
+  return null
+}
+
+function haversineKm(lat1, lng1, lat2, lng2) {
+  const R = 6371
+  const toRad = Math.PI / 180
+  const dLat = (lat2 - lat1) * toRad
+  const dLng = (lng2 - lng1) * toRad
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) * Math.sin(dLng / 2) ** 2
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+}
+
+function initialBearingDeg(lat1, lng1, lat2, lng2) {
+  const toRad = Math.PI / 180
+  const phi1 = lat1 * toRad
+  const phi2 = lat2 * toRad
+  const dLng = (lng2 - lng1) * toRad
+  const y = Math.sin(dLng) * Math.cos(phi2)
+  const x = Math.cos(phi1) * Math.sin(phi2) - Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLng)
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360
+}
+
+function angleDiffDeg(a, b) {
+  const diff = Math.abs(a - b) % 360
+  return diff > 180 ? 360 - diff : diff
+}
+
+/**
+ * Validates whether a static community-DB route (origin -> [stopover] -> destination)
+ * geometrically matches the aircraft's live ADS-B position and cruise heading.
+ */
+export function isCommunityRoutePlausible(dep, arr, stopover, livePos) {
+  if (!dep || !arr || !livePos) return true
+  const pLat = Number(livePos.lat)
+  const pLng = Number(livePos.lng)
+  if (!Number.isFinite(pLat) || !Number.isFinite(pLng)) return true
+
+  const legs = stopover
+    ? [[dep, stopover], [stopover, arr]]
+    : [[dep, arr]]
+
+  let bestExtraKm = Infinity
+  let bestRatio = Infinity
+  let bestLeg = null
+
+  for (const [a, b] of legs) {
+    if (
+      !Number.isFinite(a?.lat) || !Number.isFinite(a?.lng) ||
+      !Number.isFinite(b?.lat) || !Number.isFinite(b?.lng)
+    ) continue
+
+    const legKm = haversineKm(a.lat, a.lng, b.lat, b.lng)
+    const fromA = haversineKm(a.lat, a.lng, pLat, pLng)
+    const toB = haversineKm(pLat, pLng, b.lat, b.lng)
+    const extraKm = (fromA + toB) - legKm
+    const ratio = (fromA + toB) / Math.max(80, legKm)
+
+    if (extraKm < bestExtraKm) {
+      bestExtraKm = extraKm
+      bestRatio = ratio
+      bestLeg = { a, b, fromA, toB, legKm }
+    }
+  }
+
+  if (!bestLeg) return false
+
+  // Reject stale/reassigned callsign mappings well outside the airport corridor
+  if (bestRatio > 1.65 && bestExtraKm > 250) {
+    return false
+  }
+
+  // Reject clearly swapped return-leg directions while cruising mid-route (>150km from endpoints)
+  const heading = livePos.heading != null ? Number(livePos.heading) : null
+  const speedKts = livePos.speedKts != null ? Number(livePos.speedKts) : null
+  if (
+    heading != null && Number.isFinite(heading) &&
+    (speedKts == null || speedKts > 120) &&
+    bestLeg.fromA > 150 && bestLeg.toB > 150
+  ) {
+    const brgToArr = initialBearingDeg(pLat, pLng, bestLeg.b.lat, bestLeg.b.lng)
+    const brgToDep = initialBearingDeg(pLat, pLng, bestLeg.a.lat, bestLeg.a.lng)
+    const errToArr = angleDiffDeg(heading, brgToArr)
+    const errToDep = angleDiffDeg(heading, brgToDep)
+    if (errToArr > 125 && errToDep < 60) {
+      return false
+    }
+  }
+
+  return true
+}
+
+/**
+ * Queries AeroDataBox (RapidAPI) when API credentials are configured and active.
+ */
+async function fetchAeroDataBox(callsign, apiKey, apiHost, now) {
+  if (!apiKey || apiKey.startsWith('your_') || now < aeroDataBoxBlockedUntil) {
+    return null
+  }
+
   try {
-    const url = `https://${apiHost}/flights/callsign/${encodeURIComponent(callsign)}`
+    const url = `https://${apiHost}/flights/callsign/${encodeURIComponent(callsign)}?withAircraftImage=false&withLocation=false&withFlightPlan=false`
     console.log(`[AeroSphere RouteResolver] Fetching route for ${callsign} from AeroDataBox...`)
 
     const response = await axios.get(url, {
@@ -172,88 +326,395 @@ export async function resolveRoute(rawCallsign) {
       timeout: 8000,
     })
 
-    // AeroDataBox returns either an array of flights or an object with flight data
-    const rawData = response.data
-    const flightObj = Array.isArray(rawData) ? rawData[0] : rawData
+    const flightObj = pickBestAeroDataBoxFlight(response.data)
+    if (!flightObj) return { dataSource: 'aerodatabox', notFound: true }
 
-    if (!flightObj) {
-      throw new Error('Empty flight data received from provider')
-    }
+    const chained = extractAeroDataBoxChain(response.data, flightObj)
+    const depData = chained?.departureAirport || normalizeAirportData(flightObj.departure?.airport || flightObj.departureAirport)
+    const arrData = chained?.arrivalAirport || normalizeAirportData(flightObj.arrival?.airport || flightObj.arrivalAirport)
+    const stopoverAirport = chained?.stopoverAirport || null
 
-    // Extract departure & arrival representations
-    const depData = normalizeAirportData(flightObj.departure?.airport || flightObj.departureAirport)
-    const arrData = normalizeAirportData(flightObj.arrival?.airport || flightObj.arrivalAirport)
-
-    const aircraftModel = flightObj.aircraft?.model || flightObj.aircraftModel || null
-    const registration = flightObj.aircraft?.reg || flightObj.aircraft?.registration || flightObj.registration || null
-    const flightNumber = flightObj.number || flightObj.flightNumber || flightObj.callsignIata || null
-    const scheduledDep = flightObj.departure?.scheduledTimeUtc || flightObj.scheduledDeparture || null
-    const scheduledArr = flightObj.arrival?.scheduledTimeUtc || flightObj.scheduledArrival || null
-
-    // Determine strict route status: BOTH airports must be known to form a genuine route
-    const isRouteComplete = Boolean(
-      depData && arrData &&
-      typeof depData.lat === 'number' && typeof depData.lng === 'number' &&
-      typeof arrData.lat === 'number' && typeof arrData.lng === 'number'
-    )
-
-    const routeStatus = isRouteComplete ? 'available' : 'unavailable'
-
-    const resolvedResponse = {
-      callsign,
-      routeStatus,
-      departureAirport: depData,
-      arrivalAirport: arrData,
-      aircraftModel,
-      registration,
-      flightNumber,
-      scheduledDeparture: scheduledDep,
-      scheduledArrival: scheduledArr,
+    return {
       dataSource: 'aerodatabox',
+      departureAirport: depData,
+      stopoverAirport,
+      arrivalAirport: arrData,
+      aircraftModel: flightObj.aircraft?.model || flightObj.aircraftModel || null,
+      aircraftType: flightObj.aircraft?.icaoCode || flightObj.aircraft?.icaoType || null,
+      registration: flightObj.aircraft?.reg || flightObj.aircraft?.registration || flightObj.registration || null,
+      flightNumber: flightObj.number || flightObj.flightNumber || flightObj.callsignIata || null,
+      scheduledDeparture: chained?.scheduledDeparture || flightObj.departure?.scheduledTime?.utc || flightObj.departure?.scheduledTimeUtc || flightObj.scheduledDeparture || null,
+      scheduledArrival: chained?.scheduledArrival || flightObj.arrival?.scheduledTime?.utc || flightObj.arrival?.scheduledTimeUtc || flightObj.scheduledArrival || null,
     }
-
-    // Cache with appropriate TTL
-    pruneCacheIfNeeded()
-    routeCache.set(callsign, {
-      data: resolvedResponse,
-      expiresAt: now + (isRouteComplete ? ACTIVE_ROUTE_TTL_MS : NEGATIVE_ROUTE_TTL_MS),
-    })
-
-    return resolvedResponse
-
   } catch (err) {
     const status = err.response?.status
-    const isRateLimited = status === 429
-    const isNotFound = status === 404
-
-    if (isRateLimited) {
-      console.warn(`[AeroSphere RouteResolver] AeroDataBox rate limit (429) for ${callsign}`)
-    } else if (isNotFound) {
-      console.log(`[AeroSphere RouteResolver] No route filed (404) for ${callsign}`)
-    } else {
-      console.warn(`[AeroSphere RouteResolver] Provider error for ${callsign}:`, err.message)
+    if (status === 403 || status === 401 || status === 429) {
+      aeroDataBoxBlockedUntil = Date.now() + AERODATABOX_BACKOFF_MS
+      console.warn(`[AeroSphere RouteResolver] AeroDataBox HTTP ${status} for ${callsign} — using community fallback`)
+      return { dataSource: 'aerodatabox', unavailable: true, status }
     }
+    if (status === 404) {
+      console.log(`[AeroSphere RouteResolver] No AeroDataBox record (404) for ${callsign}`)
+      return { dataSource: 'aerodatabox', notFound: true }
+    }
+    console.warn(`[AeroSphere RouteResolver] AeroDataBox error for ${callsign}:`, err.message)
+    return { dataSource: 'aerodatabox', unavailable: true }
+  }
+}
 
-    const negativeResponse = {
-      callsign,
+/**
+ * Queries the free open ADSBdb community API for genuine callsign routes and Mode-S airframe metadata.
+ * Never fabricates coordinates or aircraft records; missing fields remain null.
+ */
+async function fetchAdsbDb(callsign, icao24) {
+  const cleanHex = typeof icao24 === 'string' && /^[a-f0-9]{6}$/i.test(icao24.trim())
+    ? icao24.trim().toLowerCase()
+    : null
+
+  const requests = [
+    axios.get(`https://api.adsbdb.com/v0/callsign/${encodeURIComponent(callsign)}`, { timeout: 6000 }),
+  ]
+  if (cleanHex) {
+    requests.push(
+      axios.get(`https://api.adsbdb.com/v0/aircraft/${encodeURIComponent(cleanHex)}`, { timeout: 6000 })
+    )
+  }
+
+  const [routeRes, acRes] = await Promise.allSettled(requests)
+
+  let depData = null
+  let stopoverAirport = null
+  let arrData = null
+  let flightNumber = null
+  let aircraftType = null
+  let aircraftModel = null
+  let registration = null
+  let hadAnyData = false
+
+  if (routeRes.status === 'fulfilled' && routeRes.value?.data?.response?.flightroute) {
+    const fr = routeRes.value.data.response.flightroute
+    depData = normalizeAirportData(fr.origin)
+    stopoverAirport = normalizeAirportData(fr.midpoint)
+    arrData = normalizeAirportData(fr.destination)
+    flightNumber = fr.callsign_iata || null
+    hadAnyData = Boolean(depData || stopoverAirport || arrData || flightNumber)
+  }
+
+  if (acRes && acRes.status === 'fulfilled' && acRes.value?.data?.response?.aircraft) {
+    const ac = acRes.value.data.response.aircraft
+    registration = ac.registration || null
+    aircraftType = ac.icao_type || null
+    const mfg = ac.manufacturer ? ac.manufacturer.trim() : ''
+    const typeName = ac.type ? ac.type.trim() : ''
+    if (mfg && typeName) {
+      aircraftModel = typeName.toLowerCase().startsWith(mfg.toLowerCase()) ? typeName : `${mfg} ${typeName}`
+    } else {
+      aircraftModel = typeName || mfg || null
+    }
+    hadAnyData = hadAnyData || Boolean(registration || aircraftType || aircraftModel)
+  }
+
+  return {
+    dataSource: 'adsbdb',
+    departureAirport: depData,
+    stopoverAirport,
+    arrivalAirport: arrData,
+    flightNumber,
+    registration,
+    aircraftType,
+    aircraftModel,
+    hadAnyData,
+    networkError: routeRes.status === 'rejected' && !routeRes.reason?.response &&
+                  (!acRes || (acRes.status === 'rejected' && !acRes.reason?.response)),
+  }
+}
+
+/**
+ * Resolves genuine route and aircraft enrichment metadata for a flight by callsign and optional icao24.
+ *
+ * Uses AeroDataBox first when subscribed, and automatically enriches/falls back via ADSBdb
+ * so genuine Registration, Aircraft Type/Model, Flight No, and Origin/Destination routes populate cleanly.
+ * Never crashes the backend. Never invents routes or airport coordinates.
+ */
+export async function resolveRoute(rawCallsign, rawIcao24 = null) {
+  const callsign = validateCallsign(rawCallsign)
+  const cleanIcao24 = typeof rawIcao24 === 'string' && /^[a-f0-9]{6}$/i.test(rawIcao24.trim())
+    ? rawIcao24.trim().toLowerCase()
+    : null
+
+  if (!callsign && !cleanIcao24) {
+    return {
+      callsign: rawCallsign || 'INVALID',
       routeStatus: 'unavailable',
+      enrichmentStatus: 'not_provided',
       departureAirport: null,
       arrivalAirport: null,
       aircraftModel: null,
+      aircraftType: null,
+      registration: null,
+      flightNumber: null,
       scheduledDeparture: null,
       scheduledArrival: null,
-      dataSource: 'aerodatabox',
-      message: isRateLimited ? 'Route provider rate limited' : (isNotFound ? 'Flight plan not found' : 'Route lookup failed'),
+      dataSource: 'none',
+      message: 'Invalid callsign format',
     }
-
-    pruneCacheIfNeeded()
-    routeCache.set(callsign, {
-      data: negativeResponse,
-      expiresAt: now + NEGATIVE_ROUTE_TTL_MS,
-    })
-
-    return negativeResponse
   }
+
+  const now = Date.now()
+  const cacheKey = `${callsign || 'NONE'}|${cleanIcao24 || ''}`
+  const liveState = cleanIcao24 ? liveAircraftStore.getAircraft(cleanIcao24) : null
+
+  // ── 1. CHECK CACHE (AND RE-VERIFY LIVE CORRIDOR FOR STATIC COMMUNITY ROUTES) ──
+  const cached = routeCache.get(cacheKey)
+  if (cached && now < cached.expiresAt) {
+    let cachedResult = cached.data
+    if (
+      cached.fromLiveSchedule === false &&
+      cachedResult.routeStatus === 'available' &&
+      cachedResult.departureAirport &&
+      cachedResult.arrivalAirport &&
+      liveState
+    ) {
+      const stillPlausible = isCommunityRoutePlausible(
+        cachedResult.departureAirport,
+        cachedResult.arrivalAirport,
+        cachedResult.stopoverAirport,
+        {
+          lat: liveState.lat,
+          lng: liveState.lng,
+          heading: liveState.heading,
+          speedKts: liveState.kinematics?.groundSpeedKts,
+        }
+      )
+      if (!stillPlausible) {
+        cachedResult = {
+          ...cachedResult,
+          routeStatus: 'unavailable',
+          enrichmentStatus: cachedResult.aircraftModel || cachedResult.registration ? 'partial' : 'no_record',
+          routeMismatch: true,
+          departureAirport: null,
+          stopoverAirport: null,
+          stopoverAirports: [],
+          arrivalAirport: null,
+          message: 'Community route mismatch — live flight outside reported corridor',
+        }
+      }
+    }
+    const trackWaypoints = cleanIcao24
+      ? await getFlightTrackWaypoints(cleanIcao24, { includeRemote: cached.skipRemoteTrack !== true })
+      : []
+    return {
+      ...cachedResult,
+      trackWaypoints,
+    }
+  }
+
+  // ── 2. QUERY AERODATABOX (IF CONFIGURED & ACTIVE) ─────────────────────────
+  const apiKey = process.env.AERODATABOX_API_KEY
+  const apiHost = process.env.AERODATABOX_API_HOST || 'aerodatabox.p.rapidapi.com'
+
+  let adbResult = null
+  if (callsign) {
+    adbResult = await fetchAeroDataBox(callsign, apiKey, apiHost, now)
+  }
+
+  const hasCompleteAeroDataBoxRoute = Boolean(
+    adbResult?.departureAirport &&
+    adbResult?.arrivalAirport &&
+    adbResult?.aircraftModel &&
+    adbResult?.registration &&
+    adbResult?.aircraftType
+  )
+
+  // ── 3. ENRICH / FALLBACK VIA ADSBDB + LIVE ADSB.FI + DOC8643 ────────────
+  let adsbResult = null
+  if (!hasCompleteAeroDataBoxRoute) {
+    try {
+      adsbResult = await fetchAdsbDb(callsign || cleanIcao24, cleanIcao24)
+    } catch (err) {
+      console.warn(`[AeroSphere RouteResolver] ADSBdb fallback error for ${callsign || cleanIcao24}:`, err.message)
+    }
+  }
+
+  // If airframe metadata is still incomplete, check live adsb.fi Mode-S lookup (free, no key)
+  let adsbFiAc = null
+  const missingAirframePre = !(
+    (adbResult?.registration || adsbResult?.registration || liveState?.registration) &&
+    (adbResult?.aircraftType || adsbResult?.aircraftType || liveState?.aircraftType) &&
+    (adbResult?.aircraftModel || adsbResult?.aircraftModel || liveState?.aircraftModel)
+  )
+  if (cleanIcao24 && missingAirframePre) {
+    adsbFiAc = await adsbFiProvider.fetchByIcao(cleanIcao24)
+    if (adsbFiAc) {
+      liveAircraftStore.upsertAircraft(adsbFiAc, 'adsb.fi')
+    }
+  }
+
+  // ── 4. MERGE GENUINE METADATA WITHOUT FABRICATION ─────────────────────────
+  const fromLiveSchedule = Boolean(adbResult?.departureAirport && adbResult?.arrivalAirport)
+  let depData = adbResult?.departureAirport || adsbResult?.departureAirport || null
+  let stopoverAirport = adbResult?.stopoverAirport || adsbResult?.stopoverAirport || null
+  let arrData = adbResult?.arrivalAirport || adsbResult?.arrivalAirport || null
+  let routeMismatch = false
+
+  // Verify static community (ADSBdb) routes against the aircraft's live position & heading
+  // so reassigned or swapped return-leg callsign entries never draw wrong cross-map routes.
+  if (!fromLiveSchedule && depData && arrData && liveState) {
+    const plausible = isCommunityRoutePlausible(depData, arrData, stopoverAirport, {
+      lat: liveState.lat,
+      lng: liveState.lng,
+      heading: liveState.heading,
+      speedKts: liveState.kinematics?.groundSpeedKts,
+    })
+    if (!plausible) {
+      routeMismatch = true
+      depData = null
+      stopoverAirport = null
+      arrData = null
+    }
+  }
+
+  const aircraftType =
+    adbResult?.aircraftType ||
+    adsbResult?.aircraftType ||
+    adsbFiAc?.aircraftType ||
+    liveState?.aircraftType ||
+    null
+  const aircraftModel =
+    adbResult?.aircraftModel ||
+    adsbResult?.aircraftModel ||
+    adsbFiAc?.aircraftModel ||
+    liveState?.aircraftModel ||
+    resolveAircraftType(aircraftType) ||
+    null
+  const registration =
+    adbResult?.registration ||
+    adsbResult?.registration ||
+    adsbFiAc?.registration ||
+    liveState?.registration ||
+    null
+  const flightNumber = adbResult?.flightNumber || adsbResult?.flightNumber || liveState?.flightNumber || null
+  const scheduledDeparture = adbResult?.scheduledDeparture || null
+  const scheduledArrival = adbResult?.scheduledArrival || null
+
+  const isRouteComplete = Boolean(
+    depData && arrData &&
+    typeof depData.lat === 'number' && typeof depData.lng === 'number' &&
+    typeof arrData.lat === 'number' && typeof arrData.lng === 'number'
+  )
+
+  const hasAirframeMetadata = Boolean(aircraftModel || aircraftType || registration || flightNumber)
+
+  let enrichmentStatus = 'no_record'
+  if (isRouteComplete) {
+    enrichmentStatus = 'verified'
+  } else if (hasAirframeMetadata || depData || arrData) {
+    enrichmentStatus = 'partial'
+  } else if (adbResult?.unavailable && adsbResult?.networkError) {
+    enrichmentStatus = 'temporarily_unavailable'
+  }
+
+  const dataSource = adbResult?.departureAirport || adbResult?.aircraftModel
+    ? (adsbResult?.hadAnyData || adsbFiAc ? 'aerodatabox+adsbdb' : 'aerodatabox')
+    : (adsbResult?.hadAnyData ? (adsbFiAc ? 'adsbdb+adsb.fi' : 'adsbdb') : (adsbFiAc || liveState?.registration ? 'adsb.fi' : 'none'))
+
+  const resolvedResponse = {
+    callsign: callsign || rawCallsign || 'UNKNOWN',
+    routeStatus: isRouteComplete ? 'available' : 'unavailable',
+    enrichmentStatus,
+    departureAirport: depData,
+    stopoverAirport,
+    stopoverAirports: stopoverAirport ? [stopoverAirport] : [],
+    arrivalAirport: arrData,
+    aircraftModel,
+    aircraftType,
+    registration,
+    flightNumber,
+    scheduledDeparture,
+    scheduledArrival,
+    dataSource,
+    routeMismatch,
+    message: isRouteComplete
+      ? null
+      : (routeMismatch
+          ? 'Community route mismatch — live flight outside reported corridor'
+          : (hasAirframeMetadata ? 'Airframe verified; flight route not listed' : 'No flight record found')),
+  }
+
+  pruneCacheIfNeeded()
+  routeCache.set(cacheKey, {
+    data: resolvedResponse,
+    fromLiveSchedule,
+    expiresAt: now + (isRouteComplete || hasAirframeMetadata ? ACTIVE_ROUTE_TTL_MS : NEGATIVE_ROUTE_TTL_MS),
+  })
+
+  const trackWaypoints = cleanIcao24
+    ? await getFlightTrackWaypoints(cleanIcao24)
+    : []
+
+  return {
+    ...resolvedResponse,
+    trackWaypoints,
+  }
+}
+
+/**
+ * Merges cached/on-demand OpenSky /tracks/all trajectory waypoints with the server's
+ * high-resolution liveAircraftStore track history so circles, turns, and course updates
+ * appear immediately when an aircraft is inspected or updates mid-flight.
+ */
+export async function getFlightTrackWaypoints(rawIcao24, { includeRemote = true } = {}) {
+  const cleanHex = typeof rawIcao24 === 'string' && /^[a-f0-9]{6}$/i.test(rawIcao24.trim())
+    ? rawIcao24.trim().toLowerCase()
+    : null
+  if (!cleanHex) return []
+
+  const livePoints = liveAircraftStore.getTrackHistory(cleanHex)
+  let remotePoints = []
+
+  if (includeRemote) {
+    const now = Date.now()
+    const cached = openskyTrackCache.get(cleanHex)
+    if (cached && now < cached.expiresAt) {
+      remotePoints = cached.points
+    } else if (providerManager?.opensky?.fetchAircraftTrack) {
+      try {
+        remotePoints = await providerManager.opensky.fetchAircraftTrack(cleanHex)
+      } catch {
+        remotePoints = []
+      }
+      if (openskyTrackCache.size >= MAX_TRACK_CACHE_SIZE) {
+        const oldestKey = openskyTrackCache.keys().next().value
+        if (oldestKey) openskyTrackCache.delete(oldestKey)
+      }
+      openskyTrackCache.set(cleanHex, {
+        points: remotePoints,
+        expiresAt: now + TRACK_CACHE_TTL_MS,
+      })
+    }
+  }
+
+  const combined = [...remotePoints, ...livePoints]
+    .filter(pt => pt && Number.isFinite(Number(pt.lat)) && Number.isFinite(Number(pt.lng)))
+    .map(pt => ({
+      lat: Number(pt.lat),
+      lng: Number(pt.lng),
+      altitudeFt: pt.altitudeFt ?? null,
+      timestamp: Number(pt.timestamp) || 0,
+    }))
+    .sort((a, b) => a.timestamp - b.timestamp)
+
+  const deduped = []
+  for (const pt of combined) {
+    const prev = deduped[deduped.length - 1]
+    if (!prev || prev.lat !== pt.lat || prev.lng !== pt.lng) {
+      deduped.push(pt)
+    } else if (pt.timestamp > prev.timestamp) {
+      prev.timestamp = pt.timestamp
+    }
+  }
+
+  return deduped
 }
 
 /**
@@ -273,6 +734,8 @@ export function injectTestRoute(callsign, routeData, ttlMs = ACTIVE_ROUTE_TTL_MS
   pruneCacheIfNeeded()
   routeCache.set(callsign.toUpperCase(), {
     data: routeData,
+    fromLiveSchedule: true,
+    skipRemoteTrack: true,
     expiresAt: Date.now() + ttlMs,
   })
 }

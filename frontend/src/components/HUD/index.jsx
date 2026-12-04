@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Navigation, RefreshCw, AlertCircle, ChevronLeft, Wifi, Activity } from 'lucide-react'
+import { useTheme } from '../../theme/ThemeContext'
 
 // ─── LIVE CLOCK ───────────────────────────────────────────────────────────────
 
@@ -20,24 +21,34 @@ function LiveClock() {
 
 // ─── MINI RADAR ───────────────────────────────────────────────────────────────
 
-function MiniRadar({ active }) {
+function MiniRadar({ active, isSolidLight }) {
   return (
     <div className="relative w-10 h-10">
       {/* Radar circles */}
       {[1, 0.66, 0.33].map((scale, i) => (
         <div
           key={i}
-          className="absolute inset-0 rounded-full border border-ion/20"
-          style={{ transform: `scale(${scale})`, transformOrigin: 'center' }}
+          className={`absolute inset-0 rounded-full border ${isSolidLight ? '' : 'border-ion/20'}`}
+          style={{
+            transform: `scale(${scale})`,
+            transformOrigin: 'center',
+            borderColor: isSolidLight ? '#D0D0CE' : undefined,
+          }}
         />
       ))}
 
       {/* Cross hairs */}
       <div className="absolute inset-0 flex items-center justify-center">
-        <div className="w-full h-px bg-ion/20" />
+        <div
+          className={`w-full h-px ${isSolidLight ? '' : 'bg-ion/20'}`}
+          style={isSolidLight ? { backgroundColor: '#D0D0CE' } : undefined}
+        />
       </div>
       <div className="absolute inset-0 flex items-center justify-center">
-        <div className="h-full w-px bg-ion/20" />
+        <div
+          className={`h-full w-px ${isSolidLight ? '' : 'bg-ion/20'}`}
+          style={isSolidLight ? { backgroundColor: '#D0D0CE' } : undefined}
+        />
       </div>
 
       {/* Rotating sweep */}
@@ -49,7 +60,9 @@ function MiniRadar({ active }) {
           <div
             className="absolute inset-0"
             style={{
-              background: 'conic-gradient(from 0deg, rgba(0,212,255,0) 330deg, rgba(0,212,255,0.4) 360deg)',
+              background: isSolidLight
+                ? 'conic-gradient(from 0deg, rgba(0,0,0,0) 330deg, rgba(0,0,0,0.35) 360deg)'
+                : 'conic-gradient(from 0deg, rgba(0,212,255,0) 330deg, rgba(0,212,255,0.4) 360deg)',
               borderRadius: '50%',
             }}
           />
@@ -58,7 +71,10 @@ function MiniRadar({ active }) {
 
       {/* Center dot */}
       <div className="absolute inset-0 flex items-center justify-center">
-        <div className="w-1.5 h-1.5 rounded-full bg-ion animate-pulse" />
+        <div
+          className={`w-1.5 h-1.5 rounded-full animate-pulse ${isSolidLight ? '' : 'bg-ion'}`}
+          style={isSolidLight ? { backgroundColor: '#000000' } : undefined}
+        />
       </div>
     </div>
   )
@@ -66,7 +82,7 @@ function MiniRadar({ active }) {
 
 // ─── HUD PANEL ────────────────────────────────────────────────────────────────
 
-function HudPanel({ children, position = 'top-left', className = '' }) {
+function HudPanel({ children, position = 'top-left', className = '', theme }) {
   const posMap = {
     'top-left':     'top-4 left-4',
     'top-right':    'top-4 right-4',
@@ -74,21 +90,30 @@ function HudPanel({ children, position = 'top-left', className = '' }) {
     'bottom-right': 'bottom-4 right-4',
   }
 
+  const mobileClassMap = {
+    'top-left':     'aero-hud-mobile-top-left',
+    'top-right':    'aero-hud-mobile-top-right',
+    'bottom-left':  'aero-hud-mobile-bottom-left',
+    'bottom-right': 'aero-hud-mobile-bottom-right',
+  }
+
   return (
     <motion.div
       initial={{ opacity: 0, scale: 0.95 }}
       animate={{ opacity: 1, scale: 1 }}
       transition={{ duration: 0.5, delay: 0.3 }}
-      className={`absolute z-30 ${posMap[position]} ${className}`}
+      className={`aero-hud-interactive absolute z-30 ${posMap[position]} ${mobileClassMap[position] || ''} ${className}`}
     >
       <div
-        className="rounded-xl p-3"
+        className="aero-hud-card flex flex-col rounded-xl px-4 py-3.5"
         style={{
-          background: 'rgba(2, 6, 15, 0.8)',
-          backdropFilter: 'blur(16px)',
-          WebkitBackdropFilter: 'blur(16px)',
-          border: '1px solid rgba(0, 212, 255, 0.12)',
-          boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
+          background: theme.surfaces.hudPanelBg,
+          backdropFilter: theme.surfaces.hudPanelBlur,
+          WebkitBackdropFilter: theme.surfaces.hudPanelBlur,
+          border: theme.surfaces.hudPanelBorder,
+          boxShadow: theme.surfaces.hudPanelShadow,
+          color: theme.isSolidLight ? '#000000' : undefined,
+          colorScheme: theme.colorScheme,
         }}
       >
         {children}
@@ -99,11 +124,11 @@ function HudPanel({ children, position = 'top-left', className = '' }) {
 
 // ─── STAT CHIP ────────────────────────────────────────────────────────────────
 
-function StatChip({ label, value, color = '#00D4FF' }) {
+function StatChip({ label, value, color = '#00D4FF', isSolidLight }) {
   return (
     <div className="flex flex-col gap-0.5">
-      <span className="hud-label">{label}</span>
-      <span className="hud-value" style={{ color }}>{value ?? '—'}</span>
+      <span className="hud-label whitespace-nowrap">{label}</span>
+      <span className="hud-value" style={{ color: isSolidLight ? '#000000' : color }}>{value ?? '—'}</span>
     </div>
   )
 }
@@ -119,7 +144,14 @@ export default function HUD({
   onBack,
   onRefresh,
 }) {
-  const [showDetails, setShowDetails] = useState(false)
+  const { theme, isSolidLight } = useTheme()
+  const streamBars = useMemo(
+    () => Array.from({ length: 24 }, () => ({
+      h: Math.round(Math.random() * 14 + 5),
+      op: +(0.6 + Math.random() * 0.4).toFixed(2),
+    })),
+    []
+  )
 
   const formatLastUpdate = (date) => {
     if (!date) return 'Never'
@@ -196,34 +228,47 @@ export default function HUD({
   return (
     <>
       {/* ── TOP-LEFT: Logo + Stats ─────────────────────────────────────── */}
-      <HudPanel position="top-left" className="max-w-xs">
-        <div className="flex items-center gap-3 mb-3 pb-3 border-b border-horizon/30">
+      <HudPanel position="top-left" theme={theme}>
+        <div
+          className={`aero-hud-header flex items-center gap-2.5 mb-2.5 pb-2.5 ${isSolidLight ? '' : 'border-b border-horizon/30'}`}
+          style={isSolidLight ? { borderBottom: '1px solid #DADAD8' } : undefined}
+        >
           {/* Back button */}
           <button
             onClick={onBack}
-            className="w-7 h-7 rounded-lg flex items-center justify-center text-text-muted hover:text-ion hover:bg-ion/10 transition-all"
+            className={`aero-hud-back-btn w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-all ${
+              isSolidLight
+                ? 'text-[#000000] hover:bg-[#E8E8E6]'
+                : 'text-text-muted hover:text-ion hover:bg-ion/10'
+            }`}
             title="Back to Landing Page"
           >
             <ChevronLeft size={14} />
           </button>
 
           {/* Logo */}
-          <div className="flex items-center gap-2">
-            <Navigation size={14} className="text-ion" />
-            <span className="font-display text-sm font-bold tracking-widest">
-              AERO<span className="text-ion">SPHERE</span>
+          <div className="flex items-center gap-1 md:gap-2 min-w-0">
+            <Navigation
+              size={14}
+              className={`w-3 h-3 md:w-3.5 md:h-3.5 shrink-0 ${isSolidLight ? 'text-[#000000]' : 'text-ion'}`}
+            />
+            <span
+              className="aero-hud-brand font-display text-sm font-bold tracking-widest truncate"
+              style={isSolidLight ? { color: '#000000' } : undefined}
+            >
+              AERO<span className={isSolidLight ? 'text-[#000000]' : 'text-ion'}>SPHERE</span>
             </span>
           </div>
 
           {/* Live / Degraded / Unavailable indicator */}
-          <div className="ml-auto flex items-center gap-1.5">
+          <div className="ml-auto flex items-center gap-1.5 min-w-0 shrink-0">
             <span
-              className={`w-1.5 h-1.5 rounded-full ${statusConfig.pulse ? 'animate-pulse' : ''}`}
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusConfig.pulse ? 'animate-pulse' : ''}`}
               style={{ backgroundColor: statusConfig.dotColor }}
             />
             <span
-              className="font-mono text-[11px] font-bold tracking-wider"
-              style={{ color: statusConfig.color }}
+              className="aero-hud-status-badge font-mono text-[11px] font-bold tracking-wider truncate max-w-[78px] md:max-w-none"
+              style={{ color: isSolidLight ? '#000000' : statusConfig.color }}
             >
               {statusConfig.label}
             </span>
@@ -231,11 +276,11 @@ export default function HUD({
         </div>
 
         {/* Stats row */}
-        <div className="flex items-center gap-5">
-          <MiniRadar active={!loading && !error} />
-          <div className="grid grid-cols-2 gap-x-6 gap-y-2">
-            <StatChip label="AIRBORNE" value={stats?.total?.toLocaleString()} />
-            <StatChip label="COUNTRIES" value={stats?.countries} color="#00FFD1" />
+        <div className="aero-hud-stats-row flex items-center gap-4">
+          <MiniRadar active={!loading && !error} isSolidLight={isSolidLight} />
+          <div className="aero-hud-stats-grid grid grid-cols-2 gap-x-4 gap-y-1.5 min-w-0">
+            <StatChip label="LIVE AIRCRAFT" value={stats?.total?.toLocaleString('en-US')} isSolidLight={isSolidLight} />
+            <StatChip label="COUNTRIES" value={stats?.countries} color="#00FFD1" isSolidLight={isSolidLight} />
           </div>
         </div>
 
@@ -246,7 +291,7 @@ export default function HUD({
               initial={{ opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: 'auto' }}
               exit={{ opacity: 0, height: 0 }}
-              className="mt-3 flex items-center gap-2 text-corona"
+              className={`mt-3 flex items-center gap-2 ${isSolidLight ? 'text-[#000000]' : 'text-corona'}`}
             >
               <AlertCircle size={11} />
               <span className="font-mono text-xs truncate">{error}</span>
@@ -256,61 +301,70 @@ export default function HUD({
       </HudPanel>
 
       {/* ── TOP-RIGHT: Time + Signal ───────────────────────────────────── */}
-      <HudPanel position="top-right">
-        <div className="flex flex-col items-end gap-1.5 min-w-[140px]">
+      <HudPanel position="top-right" theme={theme}>
+        <div className="aero-hud-right-inner flex-1 flex flex-col justify-between items-end min-w-0">
           <LiveClock />
-          <div className="flex items-center gap-1.5">
-            <Wifi size={10} className="text-text-muted" />
-            <span className="hud-label">
-              {dataSource === 'adsbx' ? 'ADS-B EXCHANGE' : 'OPENSKY NETWORK'}
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5 mt-1">
-            <button
-              onClick={onRefresh}
-              disabled={loading}
-              className="w-5 h-5 rounded flex items-center justify-center text-text-muted hover:text-ion transition-colors"
-              title="Refresh flight data"
-            >
-              <RefreshCw size={10} className={loading ? 'animate-spin text-ion' : ''} />
-            </button>
-            <span className="hud-label">UPDATED {updateDisplay.toUpperCase()}</span>
-          </div>
-        </div>
-      </HudPanel>
-
-      {/* ── BOTTOM-LEFT: Activity Bar ──────────────────────────────────── */}
-      <HudPanel position="bottom-left">
-        <div className="flex items-center gap-3">
-          <Activity size={12} className="text-ion" />
-          <div className="flex flex-col">
-            <span className="hud-label">DATA STREAM</span>
-            <div className="flex gap-0.5 mt-1">
-              {Array.from({ length: 16 }).map((_, i) => (
-                <div
-                  key={i}
-                  className="w-0.5 rounded-full bg-ion transition-all duration-300"
-                  style={{
-                    height: `${Math.random() * 16 + 4}px`,
-                    opacity: loading ? 0.3 : 0.6 + Math.random() * 0.4,
-                    animationDelay: `${i * 0.05}s`,
-                  }}
-                />
-              ))}
+          <div className="flex flex-col items-end gap-1.5 max-w-full">
+            <div className="flex items-center gap-1.5 max-w-full">
+              <Wifi
+                size={10}
+                className={`shrink-0 ${isSolidLight ? 'text-[#222222]' : 'text-text-muted'}`}
+              />
+              <span className="hud-label truncate max-w-full">
+                {dataSource === 'adsbx'
+                  ? 'ADS-B EXCHANGE'
+                  : dataSource === 'opensky+adsb.fi'
+                    ? 'OPENSKY + ADSB.FI'
+                    : dataSource === 'adsb.fi'
+                      ? 'ADSB.FI LIVE'
+                      : 'OPENSKY NETWORK'}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 max-w-full">
+              <button
+                onClick={onRefresh}
+                disabled={loading}
+                className={`w-5 h-5 rounded flex items-center justify-center shrink-0 transition-colors ${
+                  isSolidLight
+                    ? 'text-[#000000] hover:bg-[#E8E8E6]'
+                    : 'text-text-muted hover:text-ion'
+                }`}
+                title="Refresh flight data"
+              >
+                <RefreshCw size={10} className={loading ? (isSolidLight ? 'animate-spin text-[#000000]' : 'animate-spin text-ion') : ''} />
+              </button>
+              <span className="hud-label truncate max-w-full">UPDATED {updateDisplay.toUpperCase()}</span>
             </div>
           </div>
         </div>
       </HudPanel>
 
-      {/* ── BOTTOM-RIGHT: Data source attribution ─────────────────────── */}
-      <HudPanel position="bottom-right">
-        <div className="text-right space-y-0.5">
-          <p className="hud-label">DATA SOURCE</p>
-          <p className="font-mono text-xs text-ion">
-            {dataSource === 'adsbx' ? 'ADS-B Exchange' : 'OpenSky Network'}
-          </p>
-          <p className="hud-label mt-1">RENDERING</p>
-          <p className="font-mono text-xs" style={{ color: '#7BA7CC' }}>Three.js / WebGL</p>
+      {/* ── BOTTOM-LEFT: Activity Bar ──────────────────────────────────── */}
+      <HudPanel position="bottom-left" theme={theme}>
+        <div className="aero-hud-stream-row flex-1 flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Activity size={12} className={`shrink-0 ${isSolidLight ? 'text-[#000000]' : 'text-ion'}`} />
+              <span className="hud-label">DATA STREAM</span>
+            </div>
+            <span
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusConfig.pulse ? 'animate-pulse' : ''}`}
+              style={{ backgroundColor: isSolidLight ? '#000000' : statusConfig.dotColor }}
+            />
+          </div>
+          <div className="flex items-end justify-between gap-0.5 w-full h-5">
+            {streamBars.map((bar, i) => (
+              <div
+                key={i}
+                className={`w-1 rounded-full transition-all duration-300 ${isSolidLight ? '' : 'bg-ion'}`}
+                style={{
+                  height: `${bar.h}px`,
+                  opacity: loading ? 0.3 : bar.op,
+                  backgroundColor: isSolidLight ? '#000000' : undefined,
+                }}
+              />
+            ))}
+          </div>
         </div>
       </HudPanel>
 
@@ -320,13 +374,13 @@ export default function HUD({
           <motion.div
             initial={{ opacity: 1 }}
             exit={{ opacity: 0, transition: { duration: 0.8 } }}
-            className="absolute inset-0 z-50 flex items-center justify-center"
+            className="absolute inset-0 z-50 flex items-center justify-center aero-loading-overlay"
             style={{
               background: 'rgba(2, 6, 15, 0.92)',
               backdropFilter: 'blur(8px)',
             }}
           >
-            <div className="text-center">
+            <div className="text-center px-6">
               {/* Animated logo */}
               <motion.div
                 animate={{ scale: [1, 1.05, 1], opacity: [0.8, 1, 0.8] }}

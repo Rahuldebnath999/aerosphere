@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 
 import LandingPage from './components/LandingPage'
 import TrackerPage from './components/TrackerPage'
+import { ThemeProvider } from './theme/ThemeContext'
 
 const fade = {
   initial: {
@@ -39,7 +40,7 @@ export default function App() {
 
         setLoading(false)
 
-      }, 2500)
+      }, 650)
 
     return () =>
       clearTimeout(timer)
@@ -143,41 +144,42 @@ export default function App() {
   }
 
   return (
+    <ThemeProvider>
+      <AnimatePresence mode="wait">
 
-    <AnimatePresence mode="wait">
+        {view === 'landing'
+          ? (
 
-      {view === 'landing'
-        ? (
+            <motion.div
+              key='landing'
+              {...fade}
+            >
 
-          <motion.div
-            key='landing'
-            {...fade}
-          >
+              <LandingPage
+                onLaunch={
+                  handleLaunch
+                }
+              />
 
-            <LandingPage
-              onLaunch={
-                handleLaunch
-              }
-            />
+            </motion.div>
+          )
+          : (
 
-          </motion.div>
-        )
-        : (
+            <motion.div
+              key='tracker'
+              {...fade}
+            >
 
-          <motion.div
-            key='tracker'
-            {...fade}
-          >
+              <TrackerPage
+                onBack={
+                  handleBack
+                }
+              />
 
-            <TrackerPage
-              onBack={
-                handleBack
-              }
-            />
+            </motion.div>
+          )}
 
-          </motion.div>
-        )}
-
-    </AnimatePresence>
+      </AnimatePresence>
+    </ThemeProvider>
   )
 }

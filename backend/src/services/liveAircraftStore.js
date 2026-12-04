@@ -7,11 +7,12 @@ import { resolveAirline } from './airlineResolver.js'
  * Freshness Thresholds & Configuration
  */
 export const FRESHNESS = {
-  LIVE_MAX_AGE_MS: 30_000,    // <= 30s: LIVE
-  STALE_MAX_AGE_MS: 90_000,   // > 30s and <= 90s: STALE
-  EXPIRY_AGE_MS: 90_000,      // > 90s: EXPIRED (purged)
-  TICK_INTERVAL_MS: 5_000,    // Freshness evaluation tick (5s)
-  MAX_POSITION_HISTORY: 15,   // Bounded positions per aircraft (8-20)
+  LIVE_MAX_AGE_MS: 30_000,     // <= 30s: LIVE
+  STALE_MAX_AGE_MS: 300_000,   // > 30s and <= 300s (5 min): STALE (survives temporary ADS-B receiver blind spots)
+  EXPIRY_AGE_MS: 300_000,      // > 300s (5 min): EXPIRED (purged)
+  TICK_INTERVAL_MS: 5_000,     // Freshness evaluation tick (5s)
+  MAX_POSITION_HISTORY: 15,    // Bounded positions broadcast in SSE telemetry (8-20)
+  MAX_DETAILED_TRACK: 360,     // High-resolution server track buffer (captures circles, turns & diversions)
 }
 
 /**
@@ -34,7 +35,8 @@ export const FEED_STATUS = {
 export class LiveAircraftStore extends EventEmitter {
   constructor(options = {}) {
     super()
-    this.store = new Map() // icao24 (lowercase hex) → AircraftState
+    this.store = new Map()      // icao24 (lowercase hex) → AircraftState
+    this.trackStore = new Map() // icao24 (lowercase hex) → Array<{ lat, lng, altitudeFt, timestamp }>
     this.globalStatus = FEED_STATUS.INITIALIZING
     this.providerName = options.providerName || 'none'
     this.lastSuccessfulUpdate = null
@@ -55,7 +57,8 @@ export class LiveAircraftStore extends EventEmitter {
    *
    * Returns: AircraftState on success, or null if rejected.
    */
-  upsertAircraft(rawFlight, providerName = this.providerName, batchTimestamp = Date.now()) {
+  upsertAircraft(rawFlight, providerName = this.providerName, batchTimestamp = Date.now(), options = {}) {
+    const emitEvent = options.emitEvent !== false
     if (!rawFlight || typeof rawFlight !== 'object') {
       return null
     }
@@ -84,18 +87,53 @@ export class LiveAircraftStore extends EventEmitter {
       return null
     }
 
-    // ── 2. COORDINATE & NUMERIC VALIDATION ────────────────────────────
-    const lat = typeof rawFlight.lat === 'number'
-      ? rawFlight.lat
-      : (typeof rawFlight.latitude === 'number'
-        ? rawFlight.latitude
-        : rawFlight.position?.lat)
+    // ── 2. TIMESTAMPS, OUT-OF-ORDER & PRE-EXPIRY CHECK ───────────────
+    const observationTime =
+      rawFlight.metadata?.timestamp ||
+      rawFlight.lastSeen ||
+      rawFlight.timestamp ||
+      batchTimestamp ||
+      Date.now()
 
-    const lng = typeof rawFlight.lng === 'number'
+    const receivedAt = Date.now()
+    const age = receivedAt - observationTime
+
+    // Reject records already past the expiry horizon so dead/archived receiver
+    // contacts never flash onto the map only to be purged 5 seconds later.
+    if (age > FRESHNESS.EXPIRY_AGE_MS) {
+      return null
+    }
+
+    const existing = this.store.get(icao24)
+    if (existing) {
+      const existingObsTime = existing.metadata?.timestamp || existing.lastSeen || 0
+      if (observationTime < existingObsTime) {
+        // Reject out-of-order older telemetry
+        return null
+      }
+    }
+
+    // ── 3. COORDINATE & NUMERIC VALIDATION ────────────────────────────
+    const rawLat = rawFlight.lat !== undefined
+      ? rawFlight.lat
+      : (rawFlight.latitude !== undefined ? rawFlight.latitude : rawFlight.position?.lat)
+
+    const rawLng = rawFlight.lng !== undefined
       ? rawFlight.lng
-      : (typeof rawFlight.longitude === 'number'
-        ? rawFlight.longitude
-        : rawFlight.position?.lng)
+      : (rawFlight.longitude !== undefined ? rawFlight.longitude : rawFlight.position?.lng)
+
+    let lat = rawLat
+    let lng = rawLng
+    let coordMissingFallback = false
+
+    // If a live transponder scan temporarily omits GPS position (null/undefined)
+    // for an active aircraft already in the store, retain its last verified fix
+    // cleanly as STALE rather than discarding the track.
+    if ((rawLat == null || rawLng == null) && existing) {
+      lat = existing.lat
+      lng = existing.lng
+      coordMissingFallback = true
+    }
 
     if (
       typeof lat !== 'number' ||
@@ -110,25 +148,6 @@ export class LiveAircraftStore extends EventEmitter {
       return null
     }
 
-    // ── 3. TIMESTAMPS & OUT-OF-ORDER CHECK ────────────────────────────
-    const observationTime =
-      rawFlight.metadata?.timestamp ||
-      rawFlight.lastSeen ||
-      rawFlight.timestamp ||
-      batchTimestamp ||
-      Date.now()
-
-    const receivedAt = Date.now()
-    const existing = this.store.get(icao24)
-
-    if (existing) {
-      const existingObsTime = existing.metadata?.timestamp || existing.lastSeen || 0
-      if (observationTime < existingObsTime) {
-        // Reject out-of-order older telemetry
-        return null
-      }
-    }
-
     // ── 4. BOUNDED POSITION HISTORY RING BUFFER ──────────────────────
     const altitudeFt =
       rawFlight.position?.altitudeFt != null
@@ -139,10 +158,13 @@ export class LiveAircraftStore extends EventEmitter {
     const lastPoint = history[history.length - 1]
 
     if (
-      !lastPoint ||
-      lastPoint.lat !== lat ||
-      lastPoint.lng !== lng ||
-      lastPoint.timestamp !== observationTime
+      !coordMissingFallback &&
+      (
+        !lastPoint ||
+        lastPoint.lat !== lat ||
+        lastPoint.lng !== lng ||
+        lastPoint.timestamp !== observationTime
+      )
     ) {
       history.push({
         lat,
@@ -156,6 +178,30 @@ export class LiveAircraftStore extends EventEmitter {
       }
     }
 
+    // Record high-resolution server-side track history for moved positions (captures holding circles & turns)
+    if (!coordMissingFallback) {
+      let fullTrack = this.trackStore.get(icao24)
+      if (!fullTrack) {
+        fullTrack = history.map(p => ({ ...p }))
+        this.trackStore.set(icao24, fullTrack)
+      } else {
+        const lastTrackPt = fullTrack[fullTrack.length - 1]
+        if (!lastTrackPt || lastTrackPt.lat !== lat || lastTrackPt.lng !== lng) {
+          fullTrack.push({
+            lat,
+            lng,
+            altitudeFt,
+            timestamp: observationTime,
+          })
+          if (fullTrack.length > FRESHNESS.MAX_DETAILED_TRACK) {
+            fullTrack.shift()
+          }
+        } else {
+          lastTrackPt.timestamp = observationTime
+        }
+      }
+    }
+
     const previousPosition = existing
       ? {
           lat: existing.lat,
@@ -166,7 +212,8 @@ export class LiveAircraftStore extends EventEmitter {
       : null
 
     // ── 5. NON-DESTRUCTIVE ENRICHMENT PRESERVATION ────────────────────
-    const callsign = rawCallsign.length > 0 ? rawCallsign : (existing?.callsign || 'UNKNOWN')
+    const cleanIncomingCallsign = rawCallsign && rawCallsign !== 'UNKNOWN' ? rawCallsign : ''
+    const callsign = cleanIncomingCallsign.length > 0 ? cleanIncomingCallsign : (existing?.callsign || 'UNKNOWN')
     const airlineInfo = resolveAirline(callsign, icao24, false)
 
     const resolvedAirline =
@@ -248,7 +295,7 @@ export class LiveAircraftStore extends EventEmitter {
     const headingDeg =
       rawFlight.kinematics?.headingDeg != null
         ? rawFlight.kinematics.headingDeg
-        : (rawFlight.heading ?? rawFlight.true_track ?? 0)
+        : (rawFlight.heading ?? rawFlight.true_track ?? existing?.heading ?? null)
 
     const verticalRateFpm =
       rawFlight.kinematics?.verticalRateFpm != null
@@ -273,11 +320,11 @@ export class LiveAircraftStore extends EventEmitter {
       (existing?.originCountry ?? 'Unknown')
 
     // ── 7. FRESHNESS STATUS ──────────────────────────────────────────
-    const age = receivedAt - observationTime
-    const dataStatus =
-      age <= FRESHNESS.LIVE_MAX_AGE_MS
-        ? 'LIVE'
-        : (age <= FRESHNESS.STALE_MAX_AGE_MS ? 'STALE' : 'EXPIRED')
+    const dataStatus = coordMissingFallback
+      ? 'STALE'
+      : (age <= FRESHNESS.LIVE_MAX_AGE_MS
+          ? 'LIVE'
+          : (age <= FRESHNESS.STALE_MAX_AGE_MS ? 'STALE' : 'EXPIRED'))
 
     // ── 8. CONSTRUCT UNIFIED STATE OBJECT ────────────────────────────
     const flightState = {
@@ -370,7 +417,9 @@ export class LiveAircraftStore extends EventEmitter {
     }
 
     this.store.set(icao24, flightState)
-    this.emit('aircraft_update', flightState)
+    if (emitEvent) {
+      this.emit('aircraft_update', flightState)
+    }
 
     return flightState
   }
@@ -378,10 +427,28 @@ export class LiveAircraftStore extends EventEmitter {
   /**
    * Ingests a batch of flights from a telemetry provider.
    */
-  ingestBatch(flights, providerName = 'opensky', batchTimestamp = Date.now()) {
+  ingestBatch(flights, providerName = 'opensky', batchTimestamp = Date.now(), options = {}) {
     if (!Array.isArray(flights)) return 0
 
-    this.providerName = providerName
+    const prevError = this.lastError
+    const prevProvider = this.providerName
+    const preservePrimary = options.preservePrimaryProvider === true
+    const recoveryMode = options.recoveryMode === true
+
+    if (recoveryMode) {
+      this.providerName = providerName
+    } else if (preservePrimary) {
+      this.hasSupplementalFeed = true
+      if (this.providerName === 'opensky') {
+        this.providerName = 'opensky+adsb.fi'
+      } else if (this.providerName === 'none' || this.providerName === 'adsb.fi') {
+        this.providerName = providerName
+      }
+    } else {
+      this.providerName = this.hasSupplementalFeed && providerName === 'opensky'
+        ? 'opensky+adsb.fi'
+        : providerName
+    }
     this.lastSuccessfulUpdate = Date.now()
     this.lastError = null
 
@@ -389,20 +456,30 @@ export class LiveAircraftStore extends EventEmitter {
     const updatedFlights = []
 
     for (const raw of flights) {
-      const state = this.upsertAircraft(raw, providerName, batchTimestamp)
+      const state = this.upsertAircraft(raw, providerName, batchTimestamp, { emitEvent: false })
       if (state) {
         upsertedCount++
         updatedFlights.push(state)
       }
     }
 
-    if (this.store.size > 0 && this.globalStatus !== FEED_STATUS.LIVE) {
-      this.setGlobalStatus(FEED_STATUS.LIVE)
+    if (this.store.size > 0 && (this.globalStatus !== FEED_STATUS.LIVE || prevError || prevProvider !== this.providerName)) {
+      this.globalStatus = FEED_STATUS.LIVE
+      this.emit('telemetry_status', {
+        status: this.globalStatus,
+        provider: this.providerName,
+        count: this.store.size,
+        lastSuccessfulUpdate: this.lastSuccessfulUpdate,
+        error: null,
+      })
     }
 
     this.emit('batch_update', {
       count: upsertedCount,
       total: this.store.size,
+      time: this.lastSuccessfulUpdate,
+      source: this.providerName,
+      status: this.globalStatus,
       flights: updatedFlights,
     })
 
@@ -459,7 +536,11 @@ export class LiveAircraftStore extends EventEmitter {
     }
 
     for (const icao24 of expiredKeys) {
-      this.removeAircraft(icao24)
+      this.removeAircraft(icao24, { batchManaged: true })
+    }
+
+    if (expiredKeys.length > 0) {
+      this.emit('batch_remove', { icao24s: expiredKeys })
     }
 
     if (
@@ -496,14 +577,31 @@ export class LiveAircraftStore extends EventEmitter {
   /**
    * Removes an aircraft by ICAO24.
    */
-  removeAircraft(icao24) {
+  removeAircraft(icao24, options = {}) {
     if (!icao24) return false
     const key = icao24.toLowerCase().trim()
+    this.trackStore.delete(key)
     const existed = this.store.delete(key)
     if (existed) {
-      this.emit('aircraft_remove', { icao24: key })
+      this.emit('aircraft_remove', {
+        icao24: key,
+        ...(options.batchManaged ? { batchManaged: true } : {}),
+      })
     }
     return existed
+  }
+
+  getTrackHistory(icao24) {
+    if (!icao24) return []
+    const key = icao24.toLowerCase().trim()
+    const detailed = this.trackStore.get(key)
+    if (Array.isArray(detailed) && detailed.length > 0) {
+      return detailed.map(p => ({ ...p }))
+    }
+    const existing = this.store.get(key)
+    return Array.isArray(existing?.positionHistory)
+      ? existing.positionHistory.map(p => ({ ...p }))
+      : []
   }
 
   getAircraft(icao24) {
@@ -574,6 +672,7 @@ export class LiveAircraftStore extends EventEmitter {
 
   clear() {
     this.store.clear()
+    this.trackStore.clear()
   }
 }
 

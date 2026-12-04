@@ -1,11 +1,14 @@
 // frontend/src/hooks/useFlightData.js
 
 import { useState, useEffect, useRef, useCallback } from 'react'
+import { clearFlightTrail } from '../components/Globe/flightLayer.js'
+import { resolveApiBase } from '../utils/apiBase.js'
+import { isMapInteracting, subscribeInteractionChange } from '../utils/interactionGuard.js'
 
-const API_BASE = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) || ''
+const API_BASE = resolveApiBase()
 const IS_DEV = typeof import.meta !== 'undefined' && Boolean(import.meta.env?.DEV)
-const FLUSH_INTERVAL_MS = 1_000 // Throttled UI state sync interval (1s)
-const MAX_FLIGHTS = 6_000       // Max flight capacity for globe rendering
+const FLUSH_INTERVAL_MS = 2_200 // Smooth 2.2s UI state sync interval (defers while actively zooming/dragging)
+const MAX_FLIGHTS = 15_000      // Max flight capacity passed into spherical viewport culling
 
 /**
  * Normalizes a raw flight object into a canonical AeroSphere display object.
@@ -139,6 +142,7 @@ export function normalizeFlightFields(f, existing = null) {
   const verticalRate = f.vertical_rate ?? f.verticalRate ?? 0
   const onGround = Boolean(f.on_ground ?? f.onGround ?? f.position?.onGround ?? false)
   const originCountry = f.origin_country ?? f.originCountry ?? 'Unknown'
+  const positionHistory = Array.isArray(f.positionHistory) ? f.positionHistory : (Array.isArray(existing?.positionHistory) ? existing.positionHistory : [])
 
   // Previous position preservation for smooth interpolation
   const prevLat = existing ? existing.lat : (f.prevLat ?? lat)
@@ -164,6 +168,7 @@ export function normalizeFlightFields(f, existing = null) {
     longitude: lng,
     prevLat,
     prevLng,
+    positionHistory,
     baroAltitude,
     baro_altitude: baroAltitude,
     altitude,
@@ -197,6 +202,21 @@ export function normalizeFlightFields(f, existing = null) {
  * Connects via native browser EventSource to GET /api/flights/stream.
  * Maintains local target state Map and throttles React updates to 1Hz.
  */
+/**
+ * Calculates authoritative count of unique origin countries represented across
+ * the entire genuine telemetry dataset in targetMapRef.
+ */
+function countDistinctCountries(targetMap) {
+  const cSet = new Set()
+  for (const f of targetMap.values()) {
+    const country = f.originCountry || f.country
+    if (country && country !== 'Unknown' && country !== 'UNKNOWN') {
+      cSet.add(country)
+    }
+  }
+  return cSet.size
+}
+
 export function useFlightData() {
   const [flights, setFlights] = useState([])
   const [loading, setLoading] = useState(true)
@@ -209,17 +229,19 @@ export function useFlightData() {
 
   const targetMapRef = useRef(new Map())
   const isDirtyRef = useRef(false)
+  const hasFlushedOnceRef = useRef(false)
   const eventSourceRef = useRef(null)
   const isMountedRef = useRef(true)
   const flushTimerRef = useRef(null)
 
-  // Sync internal target Map to React state at a throttled cadence (1s)
+  // Sync internal target Map to React state at a throttled cadence
   const flushTargetState = useCallback(() => {
-    if (!isMountedRef.current || !isDirtyRef.current) return
+    if (!isMountedRef.current || !isDirtyRef.current || isMapInteracting()) return
 
     isDirtyRef.current = false
+    hasFlushedOnceRef.current = true
     const currentFlights = Array.from(targetMapRef.current.values()).slice(0, MAX_FLIGHTS)
-    const countries = new Set(currentFlights.map((f) => f.originCountry)).size
+    const countries = countDistinctCountries(targetMapRef.current)
 
     setFlights(currentFlights)
     setStats({
@@ -257,18 +279,21 @@ export function useFlightData() {
         const payload = JSON.parse(event.data)
         const rawFlights = Array.isArray(payload.flights) ? payload.flights : []
 
-        // Authoritative replacement of target map
+        // Preserve existing route/airframe enrichment when replacing snapshot cleanly
+        const prevMap = new Map(targetMapRef.current)
         targetMapRef.current.clear()
 
         for (const raw of rawFlights) {
-          const normalized = normalizeFlightFields(raw)
+          const icao24 = (raw?.icao24 || raw?.id)?.toLowerCase()?.trim()
+          const existing = icao24 ? (prevMap.get(icao24) || null) : null
+          const normalized = normalizeFlightFields(raw, existing)
           if (normalized) {
             targetMapRef.current.set(normalized.icao24, normalized)
           }
         }
 
         const initialList = Array.from(targetMapRef.current.values()).slice(0, MAX_FLIGHTS)
-        const countries = new Set(initialList.map((f) => f.originCountry)).size
+        const countries = countDistinctCountries(targetMapRef.current)
 
         setFlights(initialList)
         setDataSource(payload.source || 'opensky')
@@ -321,7 +346,46 @@ export function useFlightData() {
       }
     })
 
-    // ── 3. AIRCRAFT REMOVAL EVENT ───────────────────────────────────────
+    // ── 2b. BATCH UPDATE DELTA EVENT (ATOMIC CYCLE) ────────────────────
+    es.addEventListener('batch_update', (event) => {
+      if (!isMountedRef.current) return
+
+      try {
+        const payload = JSON.parse(event.data)
+        const rawFlights = Array.isArray(payload.flights) ? payload.flights : []
+        if (rawFlights.length === 0) return
+
+        for (const rawFlight of rawFlights) {
+          const icao24 = (rawFlight.icao24 || rawFlight.id)?.toLowerCase()?.trim()
+          if (!icao24) continue
+
+          const existing = targetMapRef.current.get(icao24) || null
+          const normalized = normalizeFlightFields(rawFlight, existing)
+          if (normalized) {
+            targetMapRef.current.set(icao24, normalized)
+          }
+        }
+
+        if (payload.source) setDataSource(payload.source)
+        if (payload.status) setDataStatus(payload.status.toLowerCase())
+
+        isDirtyRef.current = true
+        setLoading(false)
+        setError(null)
+        setConnectionState('CONNECTED')
+
+        // Flush immediately on initial hydration; throttle steady-state adsb.fi updates cleanly via interval
+        if (!hasFlushedOnceRef.current) {
+          flushTargetState()
+        }
+      } catch (err) {
+        if (IS_DEV) {
+          console.warn('[AeroSphere SSE] Failed to parse batch_update event:', err)
+        }
+      }
+    })
+
+    // ── 3. AIRCRAFT REMOVAL EVENTS ──────────────────────────────────────
     es.addEventListener('aircraft_remove', (event) => {
       if (!isMountedRef.current) return
 
@@ -331,11 +395,40 @@ export function useFlightData() {
 
         if (icao24 && targetMapRef.current.has(icao24)) {
           targetMapRef.current.delete(icao24)
+          clearFlightTrail(icao24)
           isDirtyRef.current = true
         }
       } catch (err) {
         if (IS_DEV) {
           console.warn('[AeroSphere SSE] Failed to parse aircraft_remove event:', err)
+        }
+      }
+    })
+
+    es.addEventListener('batch_remove', (event) => {
+      if (!isMountedRef.current) return
+
+      try {
+        const payload = JSON.parse(event.data)
+        const icao24s = Array.isArray(payload.icao24s) ? payload.icao24s : []
+        let removedAny = false
+
+        for (const rawId of icao24s) {
+          const icao24 = rawId?.toLowerCase()?.trim()
+          if (icao24 && targetMapRef.current.has(icao24)) {
+            targetMapRef.current.delete(icao24)
+            clearFlightTrail(icao24)
+            removedAny = true
+          }
+        }
+
+        if (removedAny) {
+          isDirtyRef.current = true
+          flushTargetState()
+        }
+      } catch (err) {
+        if (IS_DEV) {
+          console.warn('[AeroSphere SSE] Failed to parse batch_remove event:', err)
         }
       }
     })
@@ -352,8 +445,8 @@ export function useFlightData() {
         if (payload.provider) {
           setDataSource(payload.provider)
         }
-        if (payload.error) {
-          setError(payload.error)
+        if (payload.error !== undefined) {
+          setError(payload.error || null)
         }
       } catch (err) {
         if (IS_DEV) {
@@ -382,16 +475,22 @@ export function useFlightData() {
         setError('Live telemetry connection closed — retrying…')
       }
     }
-  }, [])
+  }, [flushTargetState])
 
   useEffect(() => {
     isMountedRef.current = true
 
     connectSSE()
     flushTimerRef.current = setInterval(flushTargetState, FLUSH_INTERVAL_MS)
+    const unsubInteract = subscribeInteractionChange((active) => {
+      if (!active && isDirtyRef.current) {
+        flushTargetState()
+      }
+    })
 
     return () => {
       isMountedRef.current = false
+      unsubInteract()
       if (eventSourceRef.current) {
         eventSourceRef.current.close()
         eventSourceRef.current = null

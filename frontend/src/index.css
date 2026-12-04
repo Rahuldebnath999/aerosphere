@@ -89,15 +89,15 @@ body {
 }
 
 /* ─── GLOW EFFECTS ────────────────────────────────────────────────────────── */
-.glow-ion    { box-shadow: var(--glow-ion); }
-.glow-plasma { box-shadow: var(--glow-plasma); }
+.glow-ion    { box-shadow: 0 0 18px rgba(0,212,255,0.34); }
+.glow-plasma { box-shadow: 0 0 18px rgba(0,255,209,0.34); }
 
 .text-glow-ion {
-  text-shadow: 0 0 20px rgba(0,212,255,0.8), 0 0 40px rgba(0,212,255,0.4);
+  text-shadow: 0 0 20px rgba(0,212,255,0.72), 0 0 40px rgba(0,212,255,0.35);
 }
 
 .text-glow-plasma {
-  text-shadow: 0 0 20px rgba(0,255,209,0.8);
+  text-shadow: 0 0 20px rgba(0,255,209,0.72);
 }
 
 /* ─── GRADIENT TEXT ───────────────────────────────────────────────────────── */
@@ -110,6 +110,10 @@ body {
   animation: shimmerText 4s linear infinite;
 }
 
+.aero-sphere-glow {
+  filter: drop-shadow(0 0 20px rgba(0, 212, 255, 0.38)) drop-shadow(0 0 42px rgba(0, 255, 209, 0.18));
+}
+
 @keyframes shimmerText {
   0%   { background-position: 0% center; }
   100% { background-position: 200% center; }
@@ -118,79 +122,80 @@ body {
 /* ─── BORDER EFFECTS ──────────────────────────────────────────────────────── */
 .border-ion { border-color: var(--color-ion); }
 .border-glow-ion {
-  border: 1px solid rgba(0, 212, 255, 0.3);
-  box-shadow: 0 0 10px rgba(0, 212, 255, 0.1), inset 0 0 10px rgba(0, 212, 255, 0.05);
+  border: 1px solid rgba(0, 212, 255, 0.25);
+  box-shadow: 0 0 8px rgba(0, 212, 255, 0.08);
 }
 
 /* ─── BUTTON STYLES ───────────────────────────────────────────────────────── */
 .btn-ion {
-  background: linear-gradient(135deg, #00D4FF, #0066FF);
+  background: linear-gradient(135deg, #00B8E6, #0066FF);
   color: #fff;
-  font-family: var(--font-display);
-  font-size: 0.75rem;
+  font-family: var(--font-heading);
+  font-size: 0.875rem;
   font-weight: 600;
-  letter-spacing: 0.15em;
-  text-transform: uppercase;
-  padding: 0.85rem 2rem;
-  border-radius: 4px;
-  border: none;
+  letter-spacing: 0.04em;
+  padding: 0.8rem 1.75rem;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
   cursor: pointer;
   position: relative;
   overflow: hidden;
-  transition: all 0.3s ease;
-  box-shadow: 0 0 20px rgba(0,212,255,0.3);
+  transition: transform 0.2s ease, box-shadow 0.2s ease, filter 0.2s ease;
+  box-shadow: 0 4px 18px rgba(0, 140, 255, 0.28);
 }
 
 .btn-ion::before {
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(135deg, #00FFD1, #00D4FF);
+  background: linear-gradient(135deg, #00D4FF, #0077FF);
   opacity: 0;
-  transition: opacity 0.3s ease;
+  transition: opacity 0.2s ease;
 }
 
 .btn-ion:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 0 40px rgba(0,212,255,0.5);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 24px rgba(0, 212, 255, 0.36);
 }
 
 .btn-ion:hover::before { opacity: 1; }
 .btn-ion span { position: relative; z-index: 1; }
 
 .btn-ghost {
-  background: transparent;
-  color: var(--color-ion);
-  font-family: var(--font-display);
-  font-size: 0.75rem;
+  background: rgba(9, 20, 40, 0.45);
+  color: #E8F4FF;
+  font-family: var(--font-heading);
+  font-size: 0.875rem;
   font-weight: 600;
-  letter-spacing: 0.15em;
-  text-transform: uppercase;
-  padding: 0.85rem 2rem;
-  border-radius: 4px;
-  border: 1px solid rgba(0, 212, 255, 0.3);
+  letter-spacing: 0.04em;
+  padding: 0.8rem 1.75rem;
+  border-radius: 10px;
+  border: 1px solid rgba(0, 212, 255, 0.28);
   cursor: pointer;
-  transition: all 0.3s ease;
+  transition: all 0.2s ease;
 }
 
 .btn-ghost:hover {
-  background: rgba(0, 212, 255, 0.1);
+  background: rgba(0, 212, 255, 0.12);
   border-color: var(--color-ion);
-  box-shadow: 0 0 20px rgba(0,212,255,0.2);
+  box-shadow: 0 4px 16px rgba(0,212,255,0.16);
 }
 
 /* ─── HUD ELEMENT STYLES ─────────────────────────────────────────────────── */
 .hud-value {
   font-family: var(--font-mono);
-  font-size: 0.85rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   color: var(--color-ion);
-  letter-spacing: 0.05em;
+  letter-spacing: 0.02em;
 }
 
 .hud-label {
-  font-family: var(--font-display);
-  font-size: 0.6rem;
-  letter-spacing: 0.2em;
+  font-family: var(--font-heading);
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--color-text-muted);
 }
@@ -238,9 +243,13 @@ body {
 /* ─── STAT COUNTER ────────────────────────────────────────────────────────── */
 .stat-value {
   font-family: var(--font-display);
-  font-size: clamp(2rem, 4vw, 3.5rem);
+  font-size: clamp(1.35rem, 2.3vw, 2.25rem);
   font-weight: 900;
-  line-height: 1;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+  max-width: 100%;
+  display: block;
+  white-space: nowrap;
   background: linear-gradient(135deg, #00D4FF, #00FFD1);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -270,4 +279,522 @@ body {
 @media (max-width: 768px) {
   .hud-value { font-size: 0.75rem; }
   .stat-value { font-size: 2rem; }
+}
+
+/* Desktop (>= 1080px): unified corner card footprint matching Settings & Top HUD */
+@media (min-width: 1080px) {
+  .aero-hud-mobile-top-left .aero-hud-card {
+    width: 280px;
+    min-height: 118px;
+  }
+
+  .aero-hud-mobile-top-right .aero-hud-card {
+    width: 248px;
+    min-height: 118px;
+  }
+
+  .aero-hud-mobile-bottom-left .aero-hud-card {
+    width: 220px;
+    min-height: 72px;
+    padding: 12px 16px;
+  }
+}
+
+/* Tablet / iPad (768px - 1079px): proportional HUD grid + non-overlapping SearchBar */
+@media (min-width: 768px) and (max-width: 1079px) {
+  .aero-hud-mobile-top-left .aero-hud-card {
+    width: 236px;
+    min-height: 100px;
+    padding: 12px 14px;
+  }
+
+  .aero-hud-mobile-top-left .aero-hud-header {
+    gap: 6px;
+    margin-bottom: 8px;
+    padding-bottom: 8px;
+  }
+
+  .aero-hud-mobile-top-left .aero-hud-back-btn {
+    width: 22px;
+    height: 22px;
+  }
+
+  .aero-hud-mobile-top-left .aero-hud-brand {
+    font-size: 0.78rem;
+    letter-spacing: 0.08em;
+  }
+
+  .aero-hud-mobile-top-left .aero-hud-status-badge {
+    font-size: 9.5px;
+    letter-spacing: 0.04em;
+  }
+
+  .aero-hud-mobile-top-left .aero-hud-stats-row {
+    gap: 10px;
+  }
+
+  .aero-hud-mobile-top-left .aero-hud-stats-grid {
+    column-gap: 12px;
+  }
+
+  .aero-hud-mobile-top-left .relative.w-10 {
+    width: 32px;
+    height: 32px;
+  }
+
+  .aero-hud-mobile-top-left .hud-label {
+    font-size: 0.56rem;
+    letter-spacing: 0.06em;
+  }
+
+  .aero-hud-mobile-top-left .hud-value,
+  .aero-hud-mobile-top-right .hud-value {
+    font-size: 0.85rem;
+  }
+
+  .aero-hud-mobile-top-right .aero-hud-card {
+    width: 210px;
+    min-height: 100px;
+    padding: 12px 14px;
+  }
+
+  .aero-hud-mobile-bottom-left .aero-hud-card {
+    width: 210px;
+    min-height: 66px;
+    padding: 11px 14px;
+  }
+
+  .aero-searchbar-mobile {
+    left: calc(50% + 13px) !important;
+    width: min(360px, calc(100vw - 502px)) !important;
+    max-width: 360px !important;
+  }
+}
+
+@supports (height: 100dvh) {
+  .aero-tracker-shell,
+  .aero-globe-shell {
+    height: 100dvh !important;
+  }
+}
+
+/* ─── ACTIVE MAP INTERACTION COMPOSITOR GUARD ────────────────────────────── */
+/* Pauses multi-pass GPU backdrop blur ONLY during active zoom/drag frames    */
+/* so WebKit/mobile GPUs never stall reading back the WebGL framebuffer.      */
+:root.aero-interacting .aero-hud-interactive,
+:root.aero-interacting .aero-hud-mobile-top-left > div,
+:root.aero-interacting .aero-hud-mobile-top-right > div,
+:root.aero-interacting .aero-hud-mobile-bottom-left > div,
+:root.aero-interacting .aero-searchbar-mobile > div,
+:root.aero-interacting .aero-settings-panel-mobile,
+:root.aero-interacting .aero-detail-panel {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   MOBILE RESPONSIVE OVERRIDES  (≤ 767px)
+   Desktop / laptop layout is completely untouched.
+   Only screens narrower than 768 px are affected.
+   ═══════════════════════════════════════════════════════════════════════════ */
+@media (max-width: 767px) {
+
+  /* Lighter GPU compositor blur radius on mobile while preserving exact Translucent look */
+  .glass,
+  .glass-bright,
+  .aero-hud-mobile-top-left > div,
+  .aero-hud-mobile-top-right > div,
+  .aero-hud-mobile-bottom-left > div,
+  .aero-searchbar-mobile > div,
+  .aero-settings-panel-mobile,
+  .aero-detail-panel {
+    backdrop-filter: blur(8px) !important;
+    -webkit-backdrop-filter: blur(8px) !important;
+  }
+
+  :root[data-theme="solid-light"] .aero-hud-mobile-top-left > div,
+  :root[data-theme="solid-light"] .aero-hud-mobile-top-right > div,
+  :root[data-theme="solid-light"] .aero-hud-mobile-bottom-left > div,
+  :root[data-theme="solid-light"] .aero-searchbar-mobile > div,
+  :root[data-theme="solid-light"] .aero-settings-panel-mobile,
+  :root[data-theme="solid-light"] .aero-detail-panel {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  /* ── Landing Page mobile refinements ─────────────────────────────────── */
+  .stat-value {
+    font-size: clamp(1.15rem, 5vw, 1.65rem) !important;
+  }
+
+  .btn-ion {
+    padding: 0.78rem 1.4rem;
+  }
+
+  .btn-ghost {
+    padding: 0.78rem 1.4rem;
+  }
+
+  .aero-nav-cta {
+    padding: 0.5rem 0.9rem !important;
+    font-size: 0.65rem !important;
+    letter-spacing: 0.1em !important;
+  }
+
+  /* ── HUD corner panels (positioned cleanly below SearchBar row) ──────── */
+
+  /* TOP-LEFT — logo + live aircraft stats */
+  .aero-hud-mobile-top-left {
+    top: 56px !important;
+    left: 8px !important;
+    width: calc(58% - 12px) !important;
+    max-width: 240px !important;
+  }
+
+  /* TOP-RIGHT — UTC clock + source */
+  .aero-hud-mobile-top-right {
+    top: 56px !important;
+    right: 8px !important;
+    width: calc(42% - 12px) !important;
+    max-width: 185px !important;
+  }
+
+  /* BOTTOM-LEFT — data stream activity bars */
+  .aero-hud-mobile-bottom-left {
+    bottom: 8px !important;
+    left: 8px !important;
+    width: calc(42% - 12px) !important;
+    min-width: 132px !important;
+    max-width: 185px !important;
+  }
+
+  /* Inner HUD card padding & matching row heights on mobile */
+  .aero-hud-mobile-top-left    > div,
+  .aero-hud-mobile-top-right   > div {
+    padding: 9px 10px !important;
+    border-radius: 12px !important;
+    min-height: 82px !important;
+  }
+
+  .aero-hud-mobile-bottom-left > div {
+    padding: 9px 11px !important;
+    border-radius: 12px !important;
+    min-height: 82px !important;
+  }
+
+  /* Hide bottom bar items on phone while the expanded detail bottom sheet is open */
+  :root.aero-mobile-sheet-open .aero-hud-mobile-bottom-left,
+  :root.aero-mobile-sheet-open .aero-settings-panel-mobile,
+  :root.aero-mobile-sheet-open .aero-zoom-pill,
+  :root.aero-mobile-sheet-open .aero-attribution-pill {
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+
+  .aero-hud-mobile-top-left .aero-hud-header {
+    gap: 4px !important;
+    margin-bottom: 6px !important;
+    padding-bottom: 6px !important;
+  }
+
+  .aero-hud-mobile-top-left .aero-hud-back-btn {
+    width: 20px !important;
+    height: 20px !important;
+  }
+
+  .aero-hud-mobile-top-left .aero-hud-brand {
+    font-size: 0.62rem !important;
+    letter-spacing: 0.03em !important;
+  }
+
+  .aero-hud-mobile-top-left .aero-hud-status-badge {
+    font-size: 8.5px !important;
+    letter-spacing: 0.03em !important;
+  }
+
+  .aero-hud-mobile-top-left .aero-hud-stats-row {
+    gap: 6px !important;
+  }
+
+  .aero-hud-mobile-top-left .aero-hud-stats-grid {
+    column-gap: 8px !important;
+    row-gap: 2px !important;
+  }
+
+  /* HUD label / value — balanced readability without wrapping or clipping */
+  .hud-label { font-size: 0.44rem !important; letter-spacing: 0.03em !important; white-space: nowrap !important; }
+  .hud-value { font-size: 0.68rem !important; }
+
+  /* Mini radar — compact */
+  .aero-hud-mobile-top-left .relative.w-10 {
+    width: 24px !important;
+    height: 24px !important;
+    flex-shrink: 0;
+  }
+
+  .aero-hud-mobile-top-right .aero-hud-right-inner {
+    gap: 2px !important;
+  }
+
+  .aero-hud-mobile-top-right .aero-hud-right-inner > div {
+    gap: 4px !important;
+  }
+
+  .aero-hud-mobile-bottom-left .aero-hud-stream-row {
+    gap: 4px !important;
+  }
+
+  /* ── Search bar (top strip) ──────────────────────────────────────────── */
+  .aero-searchbar-mobile {
+    top: 8px !important;
+    left: 8px !important;
+    right: 8px !important;
+    transform: none !important;
+    width: auto !important;
+    max-width: calc(100vw - 16px) !important;
+    margin: 0 auto !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+  }
+
+  .aero-searchbar-mobile input {
+    font-size: 16px !important; /* prevents iOS Safari auto-zoom on focus */
+    padding-top: 8px !important;
+    padding-bottom: 8px !important;
+    line-height: 1.35 !important;
+  }
+
+  .aero-searchbar-mobile .max-h-72 {
+    max-height: 46dvh !important;
+  }
+
+  /* ── Settings panel expandable scroll height ─────────────────────────── */
+  .aero-settings-panel-mobile .aero-panel-scroll {
+    max-height: calc(100dvh - 235px) !important;
+  }
+
+  /* ── Airport flights board inside mobile detail sheet ────────────────── */
+  .airport-board-scroll {
+    max-height: 210px !important;
+  }
+
+  /* ── Scroll safety inside mobile panels ──────────────────────────────── */
+  .aero-panel-scroll,
+  .airport-board-scroll {
+    overscroll-behavior: contain;
+  }
+
+  /* ── Loading overlay text ────────────────────────────────────────────── */
+  .aero-loading-overlay h2    { font-size: 1.15rem !important; }
+  .aero-loading-overlay p     { font-size: 0.78rem !important; letter-spacing: 0.12em !important; }
+  .aero-loading-overlay .w-64 { width: 78vw !important; max-width: 240px !important; }
+}
+
+@media (max-width: 359px) {
+  .aero-hud-mobile-top-left .relative.w-10 {
+    display: none !important;
+  }
+}
+
+/* ─── AIRPORT ARRIVALS / DEPARTURES BOARD ─────────────────────────────────── */
+.airport-board-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  touch-action: pan-x;
+  gap: 4px;
+  border-block-end: 1px solid rgba(0, 212, 255, 0.16);
+  scrollbar-width: none;
+}
+
+.airport-board-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.airport-board-tab {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-block-size: 34px;
+  padding: 6px 10px;
+  background: transparent;
+  border: none;
+  border-block-end: 2px solid transparent;
+  color: rgba(232, 244, 255, 0.65);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.4px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.airport-board-tab:hover {
+  color: #E8F4FF;
+  background: rgba(0, 212, 255, 0.05);
+}
+
+.airport-board-tab[aria-selected="true"] {
+  color: #00D4FF;
+  border-block-end-color: #00D4FF;
+  background: rgba(0, 212, 255, 0.10);
+}
+
+.airport-board-refresh {
+  min-block-size: 26px;
+  min-inline-size: 26px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(0, 212, 255, 0.25);
+  background: rgba(0, 212, 255, 0.08);
+  color: #00D4FF;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.8px;
+  cursor: pointer;
+}
+
+.airport-board-refresh:hover {
+  background: rgba(0, 212, 255, 0.18);
+}
+
+.airport-board-row-btn {
+  width: 100%;
+  text-align: left;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(0, 212, 255, 0.14);
+  border-radius: 10px;
+  padding: 9px 11px;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.airport-board-row-btn:hover {
+  background: rgba(0, 212, 255, 0.10);
+  border-color: rgba(0, 212, 255, 0.38);
+}
+
+:where(.airport-board-tab, .airport-board-row-btn, .airport-board-refresh, .aero-focus-control):focus-visible {
+  outline: 2px solid #00D4FF;
+  outline-offset: 2px;
+}
+
+.airport-board-scroll,
+.aero-panel-scroll {
+  --scrollbar-thumb: rgba(0, 212, 255, 0.55);
+  --scrollbar-track: rgba(255, 255, 255, 0.06);
+  overflow-y: auto;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  scrollbar-width: thin;
+}
+
+.airport-board-scroll {
+  max-height: 290px;
+  padding-right: 4px;
+}
+
+@supports not (scrollbar-color: auto) {
+  .airport-board-scroll,
+  .aero-panel-scroll {
+    scrollbar-width: auto;
+  }
+  .airport-board-scroll::-webkit-scrollbar,
+  .aero-panel-scroll::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .airport-board-scroll::-webkit-scrollbar-thumb,
+  .aero-panel-scroll::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 3px;
+  }
+  .airport-board-scroll::-webkit-scrollbar-track,
+  .aero-panel-scroll::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+    border-radius: 3px;
+  }
+}
+
+/* ─── SOLID LIGHT HUD THEME OVERRIDES (SPACE / GLOBE PRESERVED) ───────────── */
+:root[data-theme="solid-light"] {
+  --color-text-primary: #000000;
+  --color-text-secondary: #222222;
+  --color-text-muted: #222222;
+}
+
+:root[data-theme="solid-light"] .hud-value {
+  color: #000000;
+}
+
+:root[data-theme="solid-light"] .hud-label {
+  color: #222222;
+}
+
+:root[data-theme="solid-light"] .aero-search-input {
+  color: #000000;
+  caret-color: #000000;
+}
+
+:root[data-theme="solid-light"] .aero-search-input::placeholder {
+  color: #000000;
+  opacity: 1;
+}
+
+:root[data-theme="solid-light"] .airport-board-tabs {
+  border-block-end-color: #DADAD8;
+}
+
+:root[data-theme="solid-light"] .airport-board-tab {
+  color: #222222;
+}
+
+:root[data-theme="solid-light"] .airport-board-tab:hover {
+  color: #000000;
+  background: #E8E8E6;
+}
+
+:root[data-theme="solid-light"] .airport-board-tab[aria-selected="true"] {
+  color: #000000;
+  border-block-end-color: #000000;
+  background: #E8E8E6;
+}
+
+:root[data-theme="solid-light"] .airport-board-refresh {
+  background: #E8E8E6;
+  border-color: #D0D0CE;
+  color: #000000;
+}
+
+:root[data-theme="solid-light"] .airport-board-refresh:hover {
+  background: #DADAD8;
+}
+
+:root[data-theme="solid-light"] .airport-board-row-btn {
+  background: #F6F6F4;
+  border-color: #D0D0CE;
+  color: #000000;
+}
+
+:root[data-theme="solid-light"] .airport-board-row-btn:hover {
+  background: #E8E8E6;
+  border-color: #000000;
+}
+
+:root[data-theme="solid-light"] :where(.airport-board-tab, .airport-board-row-btn, .airport-board-refresh, .aero-focus-control):focus-visible {
+  outline: 2px solid #000000;
+  outline-offset: 2px;
+}
+
+:root[data-theme="solid-light"] .airport-board-scroll,
+:root[data-theme="solid-light"] .aero-panel-scroll {
+  --scrollbar-thumb: #222222;
+  --scrollbar-track: #E8E8E6;
+}
+
+:root[data-theme="solid-light"] .aero-search-item:not(:last-child) {
+  border-bottom: 1px solid #DADAD8;
 }

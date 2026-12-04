@@ -5,7 +5,7 @@ export default {
       colors: {
         void: '#02060F', space: '#050D1F', nebula: '#091428', horizon: '#0D1F3C',
         ion: '#00D4FF', plasma: '#00FFD1', stellar: '#0066FF', corona: '#FF6B35',
-        'text-primary': '#E8F4FF', 'text-secondary': '#7BA7CC', 'text-muted': '#3D6080',
+        'text-primary': '#E8F4FF', 'text-secondary': '#7BA7CC', 'text-muted': '#6D92B6',
       },
       fontFamily: {
         display: ['Orbitron', 'sans-serif'],
