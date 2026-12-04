@@ -286,6 +286,9 @@ async function testApiHandlers() {
     assert.strictEqual(approachRow.movement, 'APPROACHING')
     assert(approachRow.distanceKm > 0 && approachRow.distanceKm <= 75)
 
+    assert(board.arrivals.length > 0, 'Arrivals must populate from OpenSky or live APPROACHING/route radar fallback')
+    assert(board.departures.length > 0, 'Departures must populate from OpenSky or ON GROUND/DEPARTING radar fallback')
+
     for (const row of [...board.arrivals, ...board.departures]) {
       assert(row.icao24 && typeof row.icao24 === 'string')
       assert(row.direction === 'arrival' || row.direction === 'departure')

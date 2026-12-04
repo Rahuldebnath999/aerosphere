@@ -211,7 +211,7 @@ export class AdsbFiProvider {
    * Fetches all live aircraft within up to 250 NM of a camera focus coordinate.
    * Respects 1 req/sec public limit cleanly; returns null if skipped due to pacing.
    */
-  async fetchRegion(lat, lng, radiusNm = 250) {
+  async fetchRegion(lat, lng, radiusNm = 250, { priority = false } = {}) {
     const numLat = Number(lat)
     const numLng = Number(lng)
     if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) {
@@ -224,10 +224,14 @@ export class AdsbFiProvider {
 
     const now = Date.now()
     if (now < this.backoffUntil) return null
-    if (now - this.lastRequestAt < this.minIntervalMs) return null
+    const elapsed = now - this.lastRequestAt
+    if (elapsed < this.minIntervalMs) {
+      if (!priority) return null
+      await new Promise(resolve => setTimeout(resolve, this.minIntervalMs - elapsed))
+    }
     if (this.inFlightPromise) return this.inFlightPromise
 
-    this.lastRequestAt = now
+    this.lastRequestAt = Date.now()
 
     this.inFlightPromise = (async () => {
       try {
@@ -261,7 +265,7 @@ export class AdsbFiProvider {
    * Fetches live aircraft within up to 250 NM from independent adsb.lol receivers,
    * enabling concurrent multi-hub global coverage alongside adsb.fi when OpenSky is throttled.
    */
-  async fetchLolRegion(lat, lng, radiusNm = 250) {
+  async fetchLolRegion(lat, lng, radiusNm = 250, { priority = false } = {}) {
     const numLat = Number(lat)
     const numLng = Number(lng)
     if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) {
@@ -274,10 +278,14 @@ export class AdsbFiProvider {
 
     const now = Date.now()
     if (now < this.lolBackoffUntil) return null
-    if (now - this.lastLolRequestAt < this.minIntervalMs) return null
+    const elapsed = now - this.lastLolRequestAt
+    if (elapsed < this.minIntervalMs) {
+      if (!priority) return null
+      await new Promise(resolve => setTimeout(resolve, this.minIntervalMs - elapsed))
+    }
     if (this.lolInFlightPromise) return this.lolInFlightPromise
 
-    this.lastLolRequestAt = now
+    this.lastLolRequestAt = Date.now()
 
     this.lolInFlightPromise = (async () => {
       try {

@@ -10,6 +10,7 @@ import { adsbFiProvider } from './providers/adsbFiProvider.js'
 
 const OPENSKY_FLIGHTS_BASE = 'https://opensky-network.org/api/flights'
 const CACHE_TTL_MS = 5 * 60 * 1000       // 5-minute OpenSky airport board cache (preserves credits)
+const EMPTY_CACHE_TTL_MS = 30 * 1000     // Short 30s retry window when OpenSky fails or returns empty
 const MAX_CACHE_ENTRIES = 250
 const LOCAL_ADSB_CACHE_TTL_MS = 25_000   // 25s cache for local 45NM airport adsb.fi scan
 const MAX_BOARD_ITEMS = 25
@@ -256,8 +257,8 @@ async function fetchAdsbDbFlightRoute(callsign) {
       timeout: 2200,
     })
     const fr = res?.data?.response?.flightroute || null
-    const hasMidpoint = Boolean(fr?.midpoint?.icao_code && fr?.origin?.icao_code && fr?.destination?.icao_code)
-    const route = hasMidpoint ? fr : null
+    const hasRoute = Boolean(fr?.origin?.icao_code && fr?.destination?.icao_code)
+    const route = hasRoute ? fr : null
     pruneMap(adsbdbRouteCache, MAX_ADSBDB_CACHE_ENTRIES)
     adsbdbRouteCache.set(clean, {
       route,
@@ -286,7 +287,7 @@ async function enrichRowsWithAdsbDbStopovers(rows, selfIcao) {
     seen.add(cs)
     uniqueCalls.push(cs)
   }
-  if (uniqueCalls.length === 0) return
+  if (uniqueCalls.length === 0) return new Map()
 
   const routeMap = new Map()
   const toFetch = []
@@ -330,11 +331,26 @@ async function enrichRowsWithAdsbDbStopovers(rows, selfIcao) {
     if (!row?.callsign) continue
     const fr = routeMap.get(row.callsign.trim().toUpperCase())
     if (!fr) continue
+
+    if (!row.partnerAirport) {
+      const origIcao = (fr.origin?.icao_code || '').trim().toUpperCase()
+      const midIcao = (fr.midpoint?.icao_code || '').trim().toUpperCase()
+      const destIcao = (fr.destination?.icao_code || '').trim().toUpperCase()
+      if (row.direction === 'arrival' && (destIcao === selfIcao || midIcao === selfIcao)) {
+        const partner = midIcao === selfIcao ? origIcao : (midIcao || origIcao)
+        if (partner && partner !== selfIcao) row.partnerAirport = formatAirportRef(partner)
+      } else if (row.direction === 'departure' && (origIcao === selfIcao || midIcao === selfIcao)) {
+        const partner = midIcao === selfIcao ? destIcao : (midIcao || destIcao)
+        if (partner && partner !== selfIcao) row.partnerAirport = formatAirportRef(partner)
+      }
+    }
+
     const matched = matchStopoverForAirport(fr, selfIcao, row.direction, row.partnerAirport)
     if (matched) {
       row.stopoverRoute = matched
     }
   }
+  return routeMap
 }
 
 async function fetchOpenSkyAirportFlows(icao) {
@@ -371,12 +387,12 @@ async function fetchOpenSkyAirportFlows(icao) {
       axios.get(`${OPENSKY_FLIGHTS_BASE}/arrival`, {
         params: { airport: icao, begin: beginSec, end: endSec },
         headers,
-        timeout: 9000,
+        timeout: 5500,
       }),
       axios.get(`${OPENSKY_FLIGHTS_BASE}/departure`, {
         params: { airport: icao, begin: beginSec, end: endSec },
         headers,
-        timeout: 9000,
+        timeout: 5500,
       }),
     ])
 
@@ -394,6 +410,7 @@ async function fetchOpenSkyAirportFlows(icao) {
       return { arrivals: [], departures: [], status: 'rate_limited' }
     }
 
+    const bothRejected = arrRes.status === 'rejected' && depRes.status === 'rejected'
     const rawArr = arrRes.status === 'fulfilled' && Array.isArray(arrRes.value.data) ? arrRes.value.data : []
     const rawDep = depRes.status === 'fulfilled' && Array.isArray(depRes.value.data) ? depRes.value.data : []
 
@@ -416,16 +433,17 @@ async function fetchOpenSkyAirportFlows(icao) {
       .sort((a, b) => (b.eventTimeMs || 0) - (a.eventTimeMs || 0))
       .slice(0, MAX_BOARD_ITEMS)
 
+    const hasRows = arrivals.length > 0 || departures.length > 0
     const result = {
       arrivals,
       departures,
-      status: (arrivals.length > 0 || departures.length > 0) ? 'available' : 'empty',
+      status: hasRows ? 'available' : (bothRejected ? 'unavailable' : 'empty'),
     }
 
     pruneMap(openskyBoardCache, MAX_CACHE_ENTRIES)
     openskyBoardCache.set(icao, {
       data: result,
-      expiresAt: Date.now() + CACHE_TTL_MS,
+      expiresAt: Date.now() + (hasRows ? CACHE_TTL_MS : EMPTY_CACHE_TTL_MS),
     })
 
     return result
@@ -444,7 +462,10 @@ async function getLocalAirportRadarTraffic(airport) {
   const cachedAdsb = localAdsbCache.get(airport.icao)
   if (!cachedAdsb || now >= cachedAdsb.expiresAt) {
     try {
-      const region = await adsbFiProvider.fetchRegion(airport.lat, airport.lng, 45)
+      let region = await adsbFiProvider.fetchRegion(airport.lat, airport.lng, 80, { priority: true })
+      if (!region?.flights?.length && adsbFiProvider.fetchLolRegion) {
+        region = await adsbFiProvider.fetchLolRegion(airport.lat, airport.lng, 80, { priority: true })
+      }
       if (region?.flights?.length) {
         liveAircraftStore.ingestBatch(
           region.flights,
@@ -509,6 +530,145 @@ async function getLocalAirportRadarTraffic(airport) {
   return nearby.slice(0, 30)
 }
 
+function buildLiveBoardRow(liveAc, direction, selfIcao, partnerIcao, eventTimeMs = Date.now(), source = 'adsb-radar') {
+  if (!liveAc?.icao24) return null
+  const callsign = liveAc.callsign && liveAc.callsign !== 'UNKNOWN' ? liveAc.callsign : 'UNKNOWN'
+  const airlineInfo = resolveAirline(callsign, liveAc.icao24, false)
+  const cleanPartner = partnerIcao ? String(partnerIcao).trim().toUpperCase() : ''
+  const partnerAirport = cleanPartner && cleanPartner !== selfIcao ? formatAirportRef(cleanPartner) : null
+  const aircraftType = liveAc.aircraftType || null
+  const aircraftModel = liveAc.aircraftModel || resolveAircraftType(aircraftType) || null
+
+  return {
+    icao24: liveAc.icao24,
+    callsign,
+    airline: liveAc.airline || airlineInfo.airline || null,
+    airlineIata: liveAc.airlineIata || airlineInfo.airlineIata || null,
+    registration: liveAc.registration || null,
+    aircraftType,
+    aircraftModel,
+    direction,
+    airportIcao: selfIcao,
+    partnerAirport,
+    firstSeenMs: eventTimeMs,
+    lastSeenMs: eventTimeMs,
+    eventTimeMs,
+    isLive: true,
+    liveFlight: liveAc,
+    transitConnection: null,
+    stopoverRoute: null,
+    source,
+  }
+}
+
+/**
+ * Populates verified live Arrivals and Departures from 75 km radar + ADSBdb routes
+ * whenever OpenSky 24h historical airport logs are unavailable or rate-limited.
+ */
+function buildRadarSupplementMovements(airport, liveNearby = [], routeMap = new Map()) {
+  const safeRouteMap = routeMap instanceof Map ? routeMap : new Map()
+  const selfIcao = airport.icao
+  const radarArrivals = []
+  const radarDepartures = []
+  const seenArr = new Set()
+  const seenDep = new Set()
+
+  const tryAssignFromRoute = (liveAc, distKm) => {
+    if (!liveAc?.icao24) return
+    const cs = liveAc.callsign ? liveAc.callsign.trim().toUpperCase() : ''
+    const fr = cs && cs !== 'UNKNOWN' ? safeRouteMap.get(cs) : null
+    const origIcao = (fr?.origin?.icao_code || liveAc.departure || '').trim().toUpperCase()
+    const midIcao = (fr?.midpoint?.icao_code || '').trim().toUpperCase()
+    const destIcao = (fr?.destination?.icao_code || liveAc.arrival || '').trim().toUpperCase()
+
+    const matchesArrival = destIcao === selfIcao || midIcao === selfIcao
+    const matchesDeparture = origIcao === selfIcao || midIcao === selfIcao
+    const ts = liveAc.lastSeen || liveAc.metadata?.timestamp || Date.now()
+
+    if (matchesArrival && !seenArr.has(liveAc.icao24)) {
+      const partner = (midIcao === selfIcao ? origIcao : (midIcao || origIcao)) || null
+      const row = buildLiveBoardRow(liveAc, 'arrival', selfIcao, partner, ts, 'adsbdb+radar')
+      if (row) {
+        row._distKm = distKm
+        seenArr.add(liveAc.icao24)
+        radarArrivals.push(row)
+      }
+    }
+
+    if (matchesDeparture && !seenDep.has(liveAc.icao24)) {
+      const partner = (midIcao === selfIcao ? destIcao : (midIcao || destIcao)) || null
+      const row = buildLiveBoardRow(liveAc, 'departure', selfIcao, partner, ts, 'adsbdb+radar')
+      if (row) {
+        row._distKm = distKm
+        seenDep.add(liveAc.icao24)
+        radarDepartures.push(row)
+      }
+    }
+  }
+
+  for (const near of liveNearby) {
+    if (near?.liveFlight) {
+      tryAssignFromRoute(near.liveFlight, near.distanceKm ?? 0)
+    }
+  }
+
+  // Also include en-route live aircraft across the global store bound for or departing selfIcao
+  for (const liveAc of liveAircraftStore.getAllFlights()) {
+    if (!liveAc?.icao24 || (seenArr.has(liveAc.icao24) && seenDep.has(liveAc.icao24))) continue
+    const distKm = typeof liveAc.lat === 'number' && typeof liveAc.lng === 'number'
+      ? Math.round(haversineKm(airport.lat, airport.lng, liveAc.lat, liveAc.lng))
+      : 999
+    tryAssignFromRoute(liveAc, distKm)
+  }
+
+  // Add kinematic local approaching/departing/ground aircraft within 75 km even if callsign route is unlisted
+  for (const near of liveNearby) {
+    const liveAc = near?.liveFlight
+    if (!liveAc?.icao24) continue
+    const ts = liveAc.lastSeen || liveAc.metadata?.timestamp || Date.now()
+    const cs = liveAc.callsign ? liveAc.callsign.trim().toUpperCase() : ''
+    const fr = cs && cs !== 'UNKNOWN' ? safeRouteMap.get(cs) : null
+    const origIcao = (fr?.origin?.icao_code || '').trim().toUpperCase()
+    const destIcao = (fr?.destination?.icao_code || '').trim().toUpperCase()
+
+    if (near.movement === 'APPROACHING' && !seenArr.has(liveAc.icao24) && radarArrivals.length < MAX_BOARD_ITEMS) {
+      const partner = origIcao && origIcao !== selfIcao ? origIcao : null
+      const row = buildLiveBoardRow(liveAc, 'arrival', selfIcao, partner, ts, 'adsb-radar')
+      if (row) {
+        row._distKm = near.distanceKm ?? 0
+        seenArr.add(liveAc.icao24)
+        radarArrivals.push(row)
+      }
+    } else if (
+      (near.movement === 'DEPARTING' || near.movement === 'ON GROUND') &&
+      cs && cs !== 'UNKNOWN' &&
+      !seenDep.has(liveAc.icao24) &&
+      radarDepartures.length < MAX_BOARD_ITEMS
+    ) {
+      const partner = destIcao && destIcao !== selfIcao ? destIcao : null
+      const row = buildLiveBoardRow(liveAc, 'departure', selfIcao, partner, ts, 'adsb-radar')
+      if (row) {
+        row._distKm = near.distanceKm ?? 0
+        seenDep.add(liveAc.icao24)
+        radarDepartures.push(row)
+      }
+    }
+  }
+
+  radarArrivals.sort((a, b) => (a._distKm ?? 9999) - (b._distKm ?? 9999))
+  radarDepartures.sort((a, b) => (a._distKm ?? 9999) - (b._distKm ?? 9999))
+
+  const cleanRow = (row) => {
+    delete row._distKm
+    return row
+  }
+
+  return {
+    radarArrivals: radarArrivals.slice(0, MAX_BOARD_ITEMS).map(cleanRow),
+    radarDepartures: radarDepartures.slice(0, MAX_BOARD_ITEMS).map(cleanRow),
+  }
+}
+
 /**
  * Fetches genuine recent Arrivals, Departures, and live local radar flights
  * for a given airport (by ICAO or IATA code).
@@ -535,11 +695,41 @@ export async function getAirportFlights(airportIdentifier) {
     }
   }
 
-  const arrivals = openskyResult.arrivals.map(enrichWithCurrentStore)
-  const departures = openskyResult.departures.map(enrichWithCurrentStore)
+  let arrivals = openskyResult.arrivals.map(enrichWithCurrentStore)
+  let departures = openskyResult.departures.map(enrichWithCurrentStore)
 
-  // Enrich airport board rows with free ADSBdb multi-leg midpoint stopovers (plausibility-checked)
-  await enrichRowsWithAdsbDbStopovers([...arrivals, ...departures, ...liveNearby], airport.icao)
+  // Resolve ADSBdb routes for arrivals, departures, and local/approach corridor flights (under 2.5s budget)
+  const routeLookupRows = [...arrivals, ...departures, ...liveNearby]
+  if (arrivals.length === 0 || departures.length === 0) {
+    const nearbyIds = new Set(liveNearby.map(n => n.icao24))
+    const regionalExtras = []
+    for (const f of liveAircraftStore.getAllFlights()) {
+      if (!f?.icao24 || nearbyIds.has(f.icao24) || !f.callsign || f.callsign === 'UNKNOWN') continue
+      if (typeof f.lat !== 'number' || typeof f.lng !== 'number') continue
+      if (Math.abs(f.lat - airport.lat) > 2.2 || Math.abs(f.lng - airport.lng) > 2.5) continue
+      const dKm = haversineKm(airport.lat, airport.lng, f.lat, f.lng)
+      if (dKm <= 220) {
+        regionalExtras.push({ icao24: f.icao24, callsign: f.callsign, _dKm: dKm })
+      }
+    }
+    regionalExtras.sort((a, b) => a._dKm - b._dKm)
+    routeLookupRows.push(...regionalExtras.slice(0, 25))
+  }
+  const routeMap = await enrichRowsWithAdsbDbStopovers(routeLookupRows, airport.icao)
+
+  // Whenever OpenSky 24h logs return empty or blocked (e.g. cloud IP limit),
+  // populate live Arrivals & Departures from verified ADSBdb routes + 75 km ADS-B movements.
+  if (arrivals.length === 0 || departures.length === 0) {
+    const { radarArrivals, radarDepartures } = buildRadarSupplementMovements(airport, liveNearby, routeMap)
+    if (arrivals.length === 0 && radarArrivals.length > 0) {
+      arrivals = radarArrivals
+      await enrichRowsWithAdsbDbStopovers(arrivals, airport.icao)
+    }
+    if (departures.length === 0 && radarDepartures.length > 0) {
+      departures = radarDepartures
+      await enrichRowsWithAdsbDbStopovers(departures, airport.icao)
+    }
+  }
 
   return {
     airport: {
