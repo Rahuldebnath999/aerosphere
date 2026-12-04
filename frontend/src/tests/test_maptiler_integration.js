@@ -11,6 +11,7 @@ import {
   normalizeMapTilerKey,
   readMapTilerKey,
   persistMapTilerKey,
+  getFallbackGlobeStyle,
   getMapTilerStyleUrl,
   flightsToGeoJson,
   airportsToGeoJson,
@@ -59,6 +60,14 @@ console.log('============================================================')
     getMapTilerStyleUrl('abc123', 'osm'),
     `https://api.maptiler.com/maps/${MAPTILER_STYLES.osm}/style.json?key=abc123`
   )
+  const satFallback = getFallbackGlobeStyle('default')
+  assert.strictEqual(satFallback.version, 8)
+  assert.strictEqual(satFallback.projection.type, 'globe')
+  assert(satFallback.glyphs.includes('{fontstack}'))
+  assert(satFallback.sources['aero-fallback-imagery'])
+  const osmFallback = getFallbackGlobeStyle('osm')
+  assert.strictEqual(osmFallback.version, 8)
+  assert(osmFallback.sources['aero-fallback-osm'].tiles[0].includes('openstreetmap.org'))
   assert.strictEqual(mapZoomToPseudoAltitude(2.0), 2.0)
   assert.strictEqual(mapZoomToPseudoAltitude(3.8), 1.0)
   assert.strictEqual(mapZoomToPseudoAltitude(11.2), 0.4)

@@ -10,6 +10,7 @@ import {
   SELECTED_FLIGHT_FLY_ZOOM,
   airportsToGeoJson,
   flightsToGeoJson,
+  getFallbackGlobeStyle,
   getMapTilerStyleUrl,
   mapZoomToPseudoAltitude,
   routeSegmentsToGeoJson,
@@ -109,6 +110,7 @@ export default function MapTilerCanvas({
   const airportsByIdRef = useRef(new Map())
 
   const [mapError, setMapError] = useState(null)
+  const [fallbackForced, setFallbackForced] = useState(false)
   const [viewportWidth, setViewportWidth] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1440))
   const isMobile = viewportWidth < 768
   const isTablet = viewportWidth >= 768 && viewportWidth < 1080
@@ -125,10 +127,16 @@ export default function MapTilerCanvas({
       (navigator.maxTouchPoints || 0) > 0 &&
       window.innerWidth <= 1366)
 
-  const styleUrl = useMemo(
+  const maptilerStyleUrl = useMemo(
     () => getMapTilerStyleUrl(maptilerKey, globeView),
     [maptilerKey, globeView]
   )
+  const usingMapTiler = Boolean(maptilerStyleUrl) && !fallbackForced
+  const effectiveStyle = useMemo(
+    () => (usingMapTiler ? maptilerStyleUrl : getFallbackGlobeStyle(globeView)),
+    [usingMapTiler, maptilerStyleUrl, globeView]
+  )
+  const styleSignature = usingMapTiler ? `maptiler:${maptilerStyleUrl}` : `fallback:${globeView}`
 
   const selectedId = selectedFlight && !selectedFlight.isAirport
     ? (selectedFlight.id || selectedFlight.icao24)
@@ -388,26 +396,26 @@ export default function MapTilerCanvas({
     layersReadyRef.current = true
   }
 
-  // Create MapLibre instance once styleUrl becomes available (and swap styles seamlessly in-place)
+  // Create MapLibre instance with MapTiler style or keyless fallback (and swap styles cleanly in-place)
   useEffect(() => {
-    if (!styleUrl || !containerRef.current) return undefined
+    if (!effectiveStyle || !containerRef.current) return undefined
 
     setMapError(null)
 
-    if (mapRef.current && appliedStyleUrlRef.current !== styleUrl) {
+    if (mapRef.current && appliedStyleUrlRef.current !== styleSignature) {
       layersReadyRef.current = false
-      appliedStyleUrlRef.current = styleUrl
-      mapRef.current.setStyle(styleUrl)
+      appliedStyleUrlRef.current = styleSignature
+      mapRef.current.setStyle(effectiveStyle)
       return undefined
     }
 
     if (mapRef.current) return undefined
 
-    appliedStyleUrlRef.current = styleUrl
+    appliedStyleUrlRef.current = styleSignature
     const dpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1
     const map = new MapLibreMap({
       container: containerRef.current,
-      style: styleUrl,
+      style: effectiveStyle,
       center: [78, 20],
       zoom: INITIAL_GLOBE_ZOOM,
       minZoom: 1.0,
@@ -524,7 +532,11 @@ export default function MapTilerCanvas({
     map.on('error', (e) => {
       const status = e?.error?.status
       if (status === 401 || status === 403) {
-        setMapError('Map tiles are temporarily unavailable (authorization error).')
+        if (usingMapTiler) {
+          setFallbackForced(true)
+        } else {
+          setMapError('Map tiles are temporarily unavailable (authorization error).')
+        }
       }
     })
 
@@ -538,7 +550,7 @@ export default function MapTilerCanvas({
       map.remove()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [styleUrl])
+  }, [styleSignature])
 
   // Sync flights GeoJSON cleanly without interrupting active touch drag/pinch gestures
   useEffect(() => {
@@ -658,12 +670,12 @@ export default function MapTilerCanvas({
   return (
     <div style={{ position: 'absolute', inset: 0, zIndex: 1 }}>
       {/* Unified MapTiler 3D Globe -> Street/Runway Map */}
-      {styleUrl && !mapError && (
+      {effectiveStyle && !mapError && (
         <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
       )}
 
       {/* Non-sensitive Status Card (only shown when map fails to initialize) */}
-      {(!styleUrl || mapError) && (
+      {(!effectiveStyle || mapError) && (
         <div style={{
           position: 'absolute',
           inset: 0,
@@ -703,7 +715,7 @@ export default function MapTilerCanvas({
       )}
 
       {/* Zoom Controls */}
-      {styleUrl && !mapError && (
+      {effectiveStyle && !mapError && (
         <div
           className="aero-zoom-pill"
           style={{
@@ -774,8 +786,8 @@ export default function MapTilerCanvas({
         </div>
       )}
 
-      {/* Required MapTiler Free Plan Logo + OpenStreetMap Attribution */}
-      {styleUrl && !mapError && (
+      {/* Required Attribution Badge (MapTiler or Keyless Satellite/OSM Fallback) */}
+      {effectiveStyle && !mapError && (
         <div
           className="aero-attribution-pill"
           style={{
@@ -797,25 +809,41 @@ export default function MapTilerCanvas({
             ...pillSurfaceStyle,
           }}
         >
-          <a
-            href="https://www.maptiler.com"
-            target="_blank"
-            rel="noopener noreferrer"
-            style={{ color: isSolidLight ? '#000000' : '#00D4FF', fontWeight: 700, textDecoration: 'none' }}
-          >
-            MapTiler
-          </a>
-          <span style={{ color: isSolidLight ? '#222222' : '#7BA7CC' }}>
-            © MapTiler ©{' '}
-            <a
-              href="https://www.openstreetmap.org/copyright"
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{ color: 'inherit', textDecoration: 'underline' }}
-            >
-              OpenStreetMap
-            </a>
-          </span>
+          {usingMapTiler ? (
+            <>
+              <a
+                href="https://www.maptiler.com"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: isSolidLight ? '#000000' : '#00D4FF', fontWeight: 700, textDecoration: 'none' }}
+              >
+                MapTiler
+              </a>
+              <span style={{ color: isSolidLight ? '#222222' : '#7BA7CC' }}>
+                © MapTiler ©{' '}
+                <a
+                  href="https://www.openstreetmap.org/copyright"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ color: 'inherit', textDecoration: 'underline' }}
+                >
+                  OpenStreetMap
+                </a>
+              </span>
+            </>
+          ) : (
+            <span style={{ color: isSolidLight ? '#222222' : '#7BA7CC' }}>
+              {globeView === 'osm' ? '© ' : '© Esri · © '}
+              <a
+                href="https://www.openstreetmap.org/copyright"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: isSolidLight ? '#000000' : '#00D4FF', textDecoration: 'underline' }}
+              >
+                OpenStreetMap
+              </a>
+            </span>
+          )}
         </div>
       )}
     </div>

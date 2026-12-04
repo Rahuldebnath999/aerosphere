@@ -68,6 +68,74 @@ export function getMapTilerStyleUrl(key, viewMode = 'default') {
 }
 
 /**
+ * Keyless MapLibre GL raster + labels style fallback when VITE_MAPTILER_KEY
+ * is not configured in the hosting environment (so Satellite & OSM views still render cleanly).
+ */
+export function getFallbackGlobeStyle(viewMode = 'default') {
+  const normalizedMode = viewMode === 'openstreetmap' ? 'osm' : viewMode
+  const glyphs = 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf'
+
+  if (normalizedMode === 'osm') {
+    return {
+      version: 8,
+      name: 'AeroSphere OpenStreetMap Fallback',
+      glyphs,
+      projection: { type: 'globe' },
+      sources: {
+        'aero-fallback-osm': {
+          type: 'raster',
+          tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+          tileSize: 256,
+          maxzoom: 19,
+          attribution: '© OpenStreetMap contributors',
+        },
+      },
+      layers: [
+        {
+          id: 'aero-fallback-osm-layer',
+          type: 'raster',
+          source: 'aero-fallback-osm',
+        },
+      ],
+    }
+  }
+
+  return {
+    version: 8,
+    name: 'AeroSphere Satellite Fallback',
+    glyphs,
+    projection: { type: 'globe' },
+    sources: {
+      'aero-fallback-imagery': {
+        type: 'raster',
+        tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
+        tileSize: 256,
+        maxzoom: 18,
+        attribution: '© Esri, Maxar, Earthstar Geographics',
+      },
+      'aero-fallback-labels': {
+        type: 'raster',
+        tiles: ['https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}'],
+        tileSize: 256,
+        maxzoom: 18,
+      },
+    },
+    layers: [
+      {
+        id: 'aero-fallback-imagery-layer',
+        type: 'raster',
+        source: 'aero-fallback-imagery',
+      },
+      {
+        id: 'aero-fallback-labels-layer',
+        type: 'raster',
+        source: 'aero-fallback-labels',
+      },
+    ],
+  }
+}
+
+/**
  * Maps MapLibre zoom level (~1 to 18) onto equivalent globe altitude scale (~3.0 to 0.2)
  * for culling LOD and backend regional ADS-B focus requests.
  */

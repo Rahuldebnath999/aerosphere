@@ -34,6 +34,7 @@ const EXTRA_FRONTEND_ORIGINS = String(process.env.FRONTEND_URL || '')
 
 const ALLOWED_ORIGINS = Array.from(new Set([
   ...EXTRA_FRONTEND_ORIGINS,
+  'https://aerosphere-live.vercel.app',
   'https://aerosphere-seven.vercel.app',
   'http://localhost:5173',
   'http://localhost:4173',  // vite preview

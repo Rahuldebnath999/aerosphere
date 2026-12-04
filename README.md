@@ -2,7 +2,7 @@
 
 > Interactive 3D aviation tracking platform powered by live ADS-B telemetry, Server-Sent Events (SSE), canonical airport schedule boards, and a unified MapTiler + MapLibre GL globe-to-runway engine.
 
-[![Live Demo](https://img.shields.io/badge/Live-aerosphere--seven.vercel.app-00D4FF?style=flat-square)](https://aerosphere-seven.vercel.app)
+[![Live Demo](https://img.shields.io/badge/Live-aerosphere--live.vercel.app-00D4FF?style=flat-square)](https://aerosphere-live.vercel.app)
 [![Frontend](https://img.shields.io/badge/Frontend-React%20%7C%20Vite%20%7C%20MapLibre%20GL-0066FF?style=flat-square)](./frontend)
 [![Backend](https://img.shields.io/badge/Backend-Node.js%20%7C%20Express%20%7C%20SSE-00FFD1?style=flat-square)](./backend)
 [![Data](https://img.shields.io/badge/Telemetry-OpenSky%20%2B%20adsb.fi-00FFD1?style=flat-square)](./backend/src/services/providers)
@@ -13,7 +13,7 @@
 
 **AeroSphere** streams genuine airborne aircraft positions onto an interactive 3D Earth with smooth zoom transitions down to street and airport runway detail. Every UI control is built around verified live telemetry—no synthetic aircraft, fabricated routes, or mock coordinates.
 
-- **Live Deployment**: [https://aerosphere-seven.vercel.app](https://aerosphere-seven.vercel.app)
+- **Live Deployment**: [https://aerosphere-live.vercel.app](https://aerosphere-live.vercel.app)
 - **GitHub Repository**: [https://github.com/Rahuldebnath999/aerosphere](https://github.com/Rahuldebnath999/aerosphere)
 - **Developer Portfolio**: [Rahul Debnath](https://myportfolio-rahuldebnath.vercel.app)
 
@@ -139,7 +139,7 @@ Vite proxies `/api/*` requests directly to `http://localhost:3001` during develo
 | Variable | Required | Purpose |
 |---|---|---|
 | `PORT` | No (default `3001`) | Express HTTP & SSE server port |
-| `FRONTEND_URL` | Yes in prod | Comma-separated allowed CORS origins (e.g. `https://aerosphere-seven.vercel.app`) |
+| `FRONTEND_URL` | Yes in prod | Comma-separated allowed CORS origins (e.g. `https://aerosphere-live.vercel.app`) |
 | `OPENSKY_CLIENT_ID` | Recommended | OpenSky OAuth2 client ID for higher API limits |
 | `OPENSKY_CLIENT_SECRET` | Recommended | OpenSky OAuth2 client secret |
 | `TELEMETRY_PROVIDER` | No (default `opensky`) | Primary telemetry source (`opensky` or `adsbx`) |
@@ -150,7 +150,7 @@ Vite proxies `/api/*` requests directly to `http://localhost:3001` during develo
 | Variable | Required | Purpose |
 |---|---|---|
 | `VITE_API_URL` | Yes in prod | Deployed backend base URL (e.g. `https://your-backend.onrender.com`); leave `http://localhost:3001` locally |
-| `VITE_MAPTILER_KEY` | Yes for MapTiler styles | Free API key from [cloud.maptiler.com](https://cloud.maptiler.com/account/keys) for Satellite View & map tiles |
+| `VITE_MAPTILER_KEY` | Optional (recommended) | Free API key from [cloud.maptiler.com](https://cloud.maptiler.com/account/keys) for MapTiler Hybrid tiles; falls back automatically to keyless Satellite & OpenStreetMap layers if omitted |
 
 ---
 
@@ -171,7 +171,7 @@ npm --prefix frontend run build
 
 ## Deploying to Vercel + Backend Host
 
-1. **Backend (`backend/`)**: Deploy to your Node host (Render / Railway / Fly.io) with `FRONTEND_URL=https://aerosphere-seven.vercel.app` (plus any custom domain) and optional OpenSky OAuth2 credentials.
+1. **Backend (`backend/`)**: Deploy to your Node host (Render / Railway / Fly.io) with `FRONTEND_URL=https://aerosphere-live.vercel.app` (plus any custom domain) and optional OpenSky OAuth2 credentials.
 2. **Frontend (`frontend/`)**:
    - In Vercel Project Settings (**Root Directory**: `frontend`), set **`VITE_API_URL`** to your live backend HTTPS URL and **`VITE_MAPTILER_KEY`** to your MapTiler key.
    - Pushing to `main` triggers automatic Vercel rebuilds using [`frontend/vercel.json`](./frontend/vercel.json).
