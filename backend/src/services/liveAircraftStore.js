@@ -260,6 +260,16 @@ export class LiveAircraftStore extends EventEmitter {
       airlineInfo.aircraftCategory ||
       (existing?.aircraft?.category ?? existing?.aircraftCategory ?? 'Unknown')
 
+    const resolvedOwner = rawFlight.registeredOwner ?? existing?.registeredOwner ?? null
+    const resolvedYear = rawFlight.yearBuilt ?? existing?.yearBuilt ?? null
+    const resolvedEmitter = rawFlight.emitterCategory ?? existing?.emitterCategory ?? null
+    const resolvedMach = rawFlight.mach ?? rawFlight.kinematics?.mach ?? existing?.mach ?? null
+    const resolvedIas = rawFlight.iasKts ?? rawFlight.kinematics?.iasKts ?? existing?.iasKts ?? null
+    const resolvedTas = rawFlight.tasKts ?? rawFlight.kinematics?.tasKts ?? existing?.tasKts ?? null
+    const resolvedSelectedAlt = rawFlight.selectedAltitudeFt ?? rawFlight.kinematics?.selectedAltitudeFt ?? existing?.selectedAltitudeFt ?? null
+    const resolvedQnh = rawFlight.qnhHpa ?? rawFlight.kinematics?.qnhHpa ?? existing?.qnhHpa ?? null
+    const resolvedGeoAlt = rawFlight.geoAltitudeFt ?? rawFlight.position?.geoAltitudeFt ?? existing?.geoAltitudeFt ?? null
+
     const resolvedRoute =
       existing?.route?.verified && (!rawFlight.route || !rawFlight.route.verified)
         ? existing.route
@@ -390,6 +400,15 @@ export class LiveAircraftStore extends EventEmitter {
       aircraftType: resolvedIcaoType,
       aircraftModel: resolvedModel,
       aircraftCategory: resolvedCategory,
+      registeredOwner: resolvedOwner,
+      yearBuilt: resolvedYear,
+      emitterCategory: resolvedEmitter,
+      mach: resolvedMach,
+      iasKts: resolvedIas,
+      tasKts: resolvedTas,
+      selectedAltitudeFt: resolvedSelectedAlt,
+      qnhHpa: resolvedQnh,
+      geoAltitudeFt: resolvedGeoAlt,
       lat,
       lng,
       latitude: lat,

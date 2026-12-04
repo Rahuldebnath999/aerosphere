@@ -165,33 +165,54 @@ let failoverStepCount = 0
 let primaryTimer = null
 let primaryPollInFlight = false
 let lastCooldownLogAt = 0
+let lastOpenSkyFailureAt = 0
+const SERVER_BOOT_AT = Date.now()
+const TARGET_MIN_GLOBAL_FLIGHTS = 3000
 
-async function fetchAdsbFiStep({ recoveryMode = false, cycleGlobalHubs = false } = {}) {
+function nextGlobalHub() {
+  const hub = GLOBAL_ADSB_HUBS[failoverHubIndex % GLOBAL_ADSB_HUBS.length]
+  failoverHubIndex++
+  return hub
+}
+
+function ingestRegionalResult(result, recoveryMode) {
+  if (!result?.flights?.length) return false
+  liveAircraftStore.ingestBatch(
+    result.flights,
+    result.provider || 'adsb.fi',
+    result.timestamp || Date.now(),
+    recoveryMode ? { recoveryMode: true } : { preservePrimaryProvider: true }
+  )
+  return true
+}
+
+async function fetchAdsbFiStep({ recoveryMode = false, cycleGlobalHubs = false, boostViewport = false } = {}) {
   try {
-    let targetLat = viewportFocus.lat
-    let targetLng = viewportFocus.lng
+    let targetA = { lat: viewportFocus.lat, lng: viewportFocus.lng }
+    let targetB = null
 
-    if (recoveryMode || cycleGlobalHubs) {
+    if (boostViewport) {
+      targetB = nextGlobalHub()
+    } else if (recoveryMode || cycleGlobalHubs) {
       failoverStepCount++
-      const useViewport = recoveryMode && (failoverStepCount % 3 === 0) && (Date.now() - viewportFocus.updatedAt <= 180_000)
-      if (!useViewport) {
-        const hub = GLOBAL_ADSB_HUBS[failoverHubIndex % GLOBAL_ADSB_HUBS.length]
-        failoverHubIndex++
-        targetLat = hub.lat
-        targetLng = hub.lng
-      }
+      const useViewport = recoveryMode && (failoverStepCount % 4 === 0) && (Date.now() - viewportFocus.updatedAt <= 180_000)
+      targetA = useViewport ? { lat: viewportFocus.lat, lng: viewportFocus.lng } : nextGlobalHub()
+      targetB = nextGlobalHub()
     }
 
-    const result = await adsbFiProvider.fetchRegion(targetLat, targetLng, 250)
-    if (!result?.flights?.length) return false
+    const calls = [adsbFiProvider.fetchRegion(targetA.lat, targetA.lng, 250)]
+    if (targetB) {
+      calls.push(adsbFiProvider.fetchLolRegion(targetB.lat, targetB.lng, 250))
+    }
 
-    liveAircraftStore.ingestBatch(
-      result.flights,
-      result.provider || 'adsb.fi',
-      result.timestamp || Date.now(),
-      recoveryMode ? { recoveryMode: true } : { preservePrimaryProvider: true }
-    )
-    return true
+    const results = await Promise.allSettled(calls)
+    let anySuccess = false
+    for (const r of results) {
+      if (r.status === 'fulfilled' && ingestRegionalResult(r.value, recoveryMode)) {
+        anySuccess = true
+      }
+    }
+    return anySuccess
   } catch {
     return false
   }
@@ -215,20 +236,21 @@ async function fetchLiveTelemetry({ force = false } = {}) {
   let nextDelayMs = PRIMARY_POLL_INTERVAL_MS
 
   try {
-    // Do not burn daily OpenSky credits while zero clients are viewing (globe or landing stats)
-    if (!force && sseManager.getTotalViewerCount() === 0 && liveAircraftStore.getCount() > 0) {
-      nextDelayMs = 15_000
+    // Keep periodic global updates minimal when completely idle and populated
+    if (!force && sseManager.getTotalViewerCount() === 0 && liveAircraftStore.getCount() >= TARGET_MIN_GLOBAL_FLIGHTS) {
+      nextDelayMs = 20_000
       return
     }
 
     // Respect OpenSky HTTP 429 retry-after cooldown strictly without spamming requests
     if (provider.name === 'opensky' && provider.isRateLimited?.()) {
       const remSec = provider.getCooldownRemainingSeconds()
+      lastOpenSkyFailureAt = Date.now()
       if (Date.now() - lastCooldownLogAt > 60_000) {
         lastCooldownLogAt = Date.now()
-        console.log(`[AeroSphere] OpenSky cooldown active (${remSec}s remaining) — serving live global hubs via adsb.fi`)
+        console.log(`[AeroSphere] OpenSky cooldown active (${remSec}s remaining) — serving live global hubs via adsb.fi + adsb.lol`)
       }
-      await fetchAdsbFiStep({ recoveryMode: true })
+      await fetchAdsbFiStep({ recoveryMode: true, cycleGlobalHubs: true })
       nextDelayMs = Math.min(60_000, Math.max(10_000, remSec * 1000))
       return
     }
@@ -242,6 +264,10 @@ async function fetchLiveTelemetry({ force = false } = {}) {
       result.timestamp || Date.now()
     )
 
+    if (upserted < 500) {
+      await fetchAdsbFiStep({ recoveryMode: true, cycleGlobalHubs: true })
+    }
+
     console.log(`[AeroSphere] ${provider.displayName} OK — ${upserted} genuine aircraft active in state store (total: ${liveAircraftStore.getCount()})`)
 
     // Slow cadence automatically if remaining daily OpenSky quota gets low
@@ -252,17 +278,18 @@ async function fetchLiveTelemetry({ force = false } = {}) {
     const status = err.response?.status
     const reason = status ? `HTTP ${status}` : err.message
     console.warn(`[AeroSphere] Telemetry provider ${provider.displayName} failed: ${reason}`)
+    lastOpenSkyFailureAt = Date.now()
+
+    const recovered = await fetchAdsbFiStep({ recoveryMode: true, cycleGlobalHubs: true })
+    if (!recovered) {
+      liveAircraftStore.handleProviderError(err, provider.name)
+      console.warn(`[AeroSphere] Telemetry state: ${liveAircraftStore.getGlobalStatus()} — ${liveAircraftStore.getCount()} aircraft active`)
+    }
 
     if (status === 429) {
-      const recovered = await fetchAdsbFiStep({ recoveryMode: true })
-      if (!recovered) {
-        liveAircraftStore.handleProviderError(err, provider.name)
-      }
       const remSec = provider.getCooldownRemainingSeconds?.() || 60
       nextDelayMs = Math.min(60_000, Math.max(10_000, remSec * 1000))
     } else {
-      liveAircraftStore.handleProviderError(err, provider.name)
-      console.warn(`[AeroSphere] Telemetry state: ${liveAircraftStore.getGlobalStatus()} — ${liveAircraftStore.getCount()} aircraft active`)
       nextDelayMs = 20_000
     }
   } finally {
@@ -297,13 +324,19 @@ sseManager.setStatsProvider(buildLiveStats)
 let statsBoostTick = 0
 
 async function fetchRegionalBooster() {
-  if (sseManager.getTotalViewerCount() === 0) return
+  const currentCount = liveAircraftStore.getCount()
+  const inStartupWarmup = Date.now() - SERVER_BOOT_AT < 30_000 && currentCount < TARGET_MIN_GLOBAL_FLIGHTS
+  const hasViewers = sseManager.getTotalViewerCount() > 0
+
+  if (!hasViewers && !inStartupWarmup) return
 
   const provider = providerManager.getActiveProvider()
-  const inOpenSkyCooldown = provider.name === 'opensky' && Boolean(provider.isRateLimited?.())
+  const inOpenSkyFailover =
+    (provider.name === 'opensky' && Boolean(provider.isRateLimited?.())) ||
+    (Date.now() - lastOpenSkyFailureAt < 90_000)
 
-  if (inOpenSkyCooldown) {
-    await fetchAdsbFiStep({ recoveryMode: true })
+  if (inOpenSkyFailover || currentCount < TARGET_MIN_GLOBAL_FLIGHTS) {
+    await fetchAdsbFiStep({ recoveryMode: inOpenSkyFailover, cycleGlobalHubs: true })
     return
   }
 
@@ -313,12 +346,11 @@ async function fetchRegionalBooster() {
     Date.now() - viewportFocus.updatedAt <= 180_000
 
   if (hasActiveGlobeFocus) {
-    await fetchAdsbFiStep({ recoveryMode: false })
+    await fetchAdsbFiStep({ recoveryMode: false, boostViewport: true })
     return
   }
 
-  // Rotate real regional adsb.fi hubs every ~3.2s while LandingPage or global view is active
-  // so genuine aircraft & country totals update continuously in real time.
+  // Rotate real regional adsb.fi + adsb.lol hubs continuously while LandingPage or global view is active
   statsBoostTick++
   if (statsBoostTick % 2 === 0) {
     await fetchAdsbFiStep({ recoveryMode: false, cycleGlobalHubs: true })

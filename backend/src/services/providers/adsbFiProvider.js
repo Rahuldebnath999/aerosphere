@@ -25,7 +25,10 @@ export class AdsbFiProvider {
     this.lastRequestAt = 0
     this.backoffUntil = 0
     this.lastLolFallbackAt = 0
+    this.lastLolRequestAt = 0
+    this.lolBackoffUntil = 0
     this.inFlightPromise = null
+    this.lolInFlightPromise = null
   }
 
   /**
@@ -93,6 +96,19 @@ export class AdsbFiProvider {
     const aircraftType = ac.t ? String(ac.t).trim().toUpperCase() : null
     const rawDesc = ac.desc ? String(ac.desc).trim() : null
     const aircraftModel = rawDesc || resolveAircraftType(aircraftType) || null
+    const registeredOwner = ac.ownOp ? String(ac.ownOp).trim() : null
+    const yearStr = ac.year != null ? String(ac.year).trim() : ''
+    const yearBuilt = /^\d{4}$/.test(yearStr) ? yearStr : null
+    const emitterCategory = ac.category ? String(ac.category).trim().toUpperCase() : null
+    const mach = typeof ac.mach === 'number' && Number.isFinite(ac.mach) ? +ac.mach.toFixed(3) : null
+    const iasKts = typeof ac.ias === 'number' && Number.isFinite(ac.ias) ? Math.round(ac.ias) : null
+    const tasKts = typeof ac.tas === 'number' && Number.isFinite(ac.tas) ? Math.round(ac.tas) : null
+    const selectedAltitudeFt = typeof ac.nav_altitude_mcp === 'number' && Number.isFinite(ac.nav_altitude_mcp)
+      ? Math.round(ac.nav_altitude_mcp)
+      : null
+    const qnhHpa = typeof ac.nav_qnh === 'number' && Number.isFinite(ac.nav_qnh)
+      ? +ac.nav_qnh.toFixed(1)
+      : null
     const country = resolveCountry(hex, registration)
 
     const airlineInfo = resolveAirline(callsign || 'UNKNOWN', hex, false)
@@ -131,6 +147,15 @@ export class AdsbFiProvider {
       registration,
       aircraftType,
       aircraftModel,
+      registeredOwner,
+      yearBuilt,
+      emitterCategory,
+      mach,
+      iasKts,
+      tasKts,
+      selectedAltitudeFt,
+      qnhHpa,
+      geoAltitudeFt: geoAltFt,
 
       isFallback: false,
       provider: 'adsb.fi',
@@ -148,12 +173,37 @@ export class AdsbFiProvider {
         headingDeg,
         verticalRateFpm: vertFpm,
         squawk,
+        mach,
+        iasKts,
+        tasKts,
+        selectedAltitudeFt,
+        qnhHpa,
       },
       metadata: {
         provider: 'adsb.fi',
         timestamp: observationTime,
         isFallback: false,
       },
+    }
+  }
+
+  /**
+   * Normalizes an adsb.fi / adsb.lol regional response payload cleanly.
+   */
+  parseRegionPayload(data, providerLabel) {
+    const refNow = typeof data?.now === 'number' && data.now > 1e12
+      ? data.now
+      : (typeof data?.now === 'number' && data.now > 1e9 ? data.now * 1000 : Date.now())
+
+    const acList = Array.isArray(data?.ac) ? data.ac : []
+    const flights = acList
+      .map(ac => this.mapAircraftRecord(ac, refNow))
+      .filter(Boolean)
+
+    return {
+      flights,
+      timestamp: refNow,
+      provider: providerLabel,
     }
   }
 
@@ -183,21 +233,7 @@ export class AdsbFiProvider {
       try {
         const url = `${ADSB_FI_BASE}/v3/lat/${clampedLat.toFixed(3)}/lon/${clampedLng.toFixed(3)}/dist/${dist}`
         const res = await axios.get(url, { timeout: this.timeout })
-        const data = res.data
-        const refNow = typeof data?.now === 'number' && data.now > 1e12
-          ? data.now
-          : (typeof data?.now === 'number' && data.now > 1e9 ? data.now * 1000 : Date.now())
-
-        const acList = Array.isArray(data?.ac) ? data.ac : []
-        const flights = acList
-          .map(ac => this.mapAircraftRecord(ac, refNow))
-          .filter(Boolean)
-
-        return {
-          flights,
-          timestamp: refNow,
-          provider: 'adsb.fi',
-        }
+        return this.parseRegionPayload(res.data, 'adsb.fi')
       } catch (err) {
         const status = err.response?.status
         if (status === 429 || status === 403) {
@@ -205,29 +241,11 @@ export class AdsbFiProvider {
           console.warn(`[AdsbFiProvider] HTTP ${status} — backing off regional booster for 25s`)
         }
 
-        // Gentle adsb.lol backup if primary regional check fails (>60s spacing protects anonymous daily quota)
+        // Gentle adsb.lol backup if primary regional check fails
         const fbNow = Date.now()
-        if (fbNow - this.lastLolFallbackAt >= 60_000) {
+        if (fbNow - this.lastLolFallbackAt >= 20_000) {
           this.lastLolFallbackAt = fbNow
-          try {
-            const lolUrl = `${ADSB_LOL_BASE}/v2/point/${clampedLat.toFixed(3)}/${clampedLng.toFixed(3)}/${dist}`
-            const lolRes = await axios.get(lolUrl, { timeout: this.timeout })
-            const data = lolRes.data
-            const refNow = typeof data?.now === 'number' && data.now > 1e12
-              ? data.now
-              : Date.now()
-            const acList = Array.isArray(data?.ac) ? data.ac : []
-            const flights = acList
-              .map(ac => this.mapAircraftRecord(ac, refNow))
-              .filter(Boolean)
-            return {
-              flights,
-              timestamp: refNow,
-              provider: 'adsb.lol',
-            }
-          } catch {
-            // Silently let OpenSky primary loop remain uninterrupted
-          }
+          return this.fetchLolRegion(clampedLat, clampedLng, dist)
         }
 
         return null
@@ -237,6 +255,47 @@ export class AdsbFiProvider {
     })()
 
     return this.inFlightPromise
+  }
+
+  /**
+   * Fetches live aircraft within up to 250 NM from independent adsb.lol receivers,
+   * enabling concurrent multi-hub global coverage alongside adsb.fi when OpenSky is throttled.
+   */
+  async fetchLolRegion(lat, lng, radiusNm = 250) {
+    const numLat = Number(lat)
+    const numLng = Number(lng)
+    if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) {
+      return null
+    }
+
+    const clampedLat = Math.max(-90, Math.min(90, numLat))
+    const clampedLng = ((((numLng + 180) % 360) + 360) % 360) - 180
+    const dist = Math.max(1, Math.min(250, Math.round(Number(radiusNm) || 250)))
+
+    const now = Date.now()
+    if (now < this.lolBackoffUntil) return null
+    if (now - this.lastLolRequestAt < this.minIntervalMs) return null
+    if (this.lolInFlightPromise) return this.lolInFlightPromise
+
+    this.lastLolRequestAt = now
+
+    this.lolInFlightPromise = (async () => {
+      try {
+        const lolUrl = `${ADSB_LOL_BASE}/v2/point/${clampedLat.toFixed(3)}/${clampedLng.toFixed(3)}/${dist}`
+        const res = await axios.get(lolUrl, { timeout: this.timeout })
+        return this.parseRegionPayload(res.data, 'adsb.lol')
+      } catch (err) {
+        const status = err.response?.status
+        if (status === 429 || status === 403) {
+          this.lolBackoffUntil = Date.now() + 25_000
+        }
+        return null
+      } finally {
+        this.lolInFlightPromise = null
+      }
+    })()
+
+    return this.lolInFlightPromise
   }
 
   /**

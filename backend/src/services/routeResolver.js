@@ -1,7 +1,7 @@
 // backend/src/services/routeResolver.js
 
 import axios from 'axios'
-import { resolveAirport } from './airportService.js'
+import { getAllAirports, resolveAirport } from './airportService.js'
 import { resolveAircraftType } from './aircraftTypeResolver.js'
 import { adsbFiProvider } from './providers/adsbFiProvider.js'
 import { providerManager } from './providers/index.js'
@@ -430,6 +430,118 @@ async function fetchAdsbDb(callsign, icao24) {
 }
 
 /**
+ * Queries HexDB community Mode-S registry & callsign route lookup (free, no key).
+ * Validates airports against AeroSphere's 5,280 canonical airport catalog.
+ */
+async function fetchHexDb(callsign, icao24) {
+  const cleanHex = typeof icao24 === 'string' && /^[a-f0-9]{6}$/i.test(icao24.trim())
+    ? icao24.trim().toUpperCase()
+    : null
+  const cleanCallsign = validateCallsign(callsign)
+
+  const requests = []
+  if (cleanHex) {
+    requests.push(axios.get(`https://hexdb.io/api/v1/aircraft/${encodeURIComponent(cleanHex)}`, { timeout: 5000 }))
+  } else {
+    requests.push(Promise.resolve(null))
+  }
+  if (cleanCallsign) {
+    requests.push(axios.get(`https://hexdb.io/api/v1/route/icao/${encodeURIComponent(cleanCallsign)}`, { timeout: 5000 }))
+  } else {
+    requests.push(Promise.resolve(null))
+  }
+
+  const [acRes, routeRes] = await Promise.allSettled(requests)
+
+  let registration = null
+  let aircraftType = null
+  let aircraftModel = null
+  let registeredOwner = null
+  let depData = null
+  let stopoverAirport = null
+  let arrData = null
+
+  if (acRes.status === 'fulfilled' && acRes.value?.data && !acRes.value.data.error) {
+    const ac = acRes.value.data
+    registration = ac.Registration ? String(ac.Registration).trim() : null
+    aircraftType = ac.ICAOTypeCode ? String(ac.ICAOTypeCode).trim().toUpperCase() : null
+    registeredOwner = ac.RegisteredOwners ? String(ac.RegisteredOwners).trim() : null
+    const mfg = ac.Manufacturer ? String(ac.Manufacturer).trim() : ''
+    const typeName = ac.Type ? String(ac.Type).trim() : ''
+    if (mfg && typeName) {
+      aircraftModel = typeName.toLowerCase().startsWith(mfg.toLowerCase()) ? typeName : `${mfg} ${typeName}`
+    } else {
+      aircraftModel = typeName || mfg || resolveAircraftType(aircraftType) || null
+    }
+  }
+
+  if (routeRes.status === 'fulfilled' && typeof routeRes.value?.data?.route === 'string') {
+    const parts = routeRes.value.data.route
+      .split('-')
+      .map(s => s.trim().toUpperCase())
+      .filter(Boolean)
+    if (parts.length >= 2) {
+      depData = normalizeAirportData(parts[0])
+      arrData = normalizeAirportData(parts[parts.length - 1])
+      if (parts.length === 3) {
+        stopoverAirport = normalizeAirportData(parts[1])
+      }
+    }
+  }
+
+  const hadAnyData = Boolean(
+    registration || aircraftType || aircraftModel || registeredOwner || (depData && arrData)
+  )
+
+  return {
+    dataSource: 'hexdb',
+    registration,
+    aircraftType,
+    aircraftModel,
+    registeredOwner,
+    departureAirport: depData,
+    stopoverAirport,
+    arrivalAirport: arrData,
+    hadAnyData,
+  }
+}
+
+/**
+ * Finds the nearest canonical commercial airport from a live aircraft position.
+ */
+function findNearestCommercialAirport(lat, lng) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null
+  const airports = getAllAirports()
+  if (!Array.isArray(airports) || airports.length === 0) return null
+
+  let best = null
+  let bestKm = Infinity
+  for (let i = 0; i < airports.length; i++) {
+    const ap = airports[i]
+    if (!ap || !Number.isFinite(ap.lat) || !Number.isFinite(ap.lng)) continue
+    if (Math.abs(ap.lat - lat) > 6 && bestKm < 500) continue
+    const dKm = haversineKm(lat, lng, ap.lat, ap.lng)
+    if (dKm < bestKm) {
+      bestKm = dKm
+      best = ap
+    }
+  }
+  if (!best || !Number.isFinite(bestKm)) return null
+
+  const bearingDeg = initialBearingDeg(best.lat, best.lng, lat, lng)
+  const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
+  const direction = dirs[Math.round(bearingDeg / 45) % 8]
+  return {
+    icao: best.icao,
+    iata: best.iata || null,
+    name: best.name,
+    city: best.city || best.municipality || null,
+    distanceKm: Math.round(bestKm),
+    direction,
+  }
+}
+
+/**
  * Resolves genuine route and aircraft enrichment metadata for a flight by callsign and optional icao24.
  *
  * Uses AeroDataBox first when subscribed, and automatically enriches/falls back via ADSBdb
@@ -526,51 +638,71 @@ export async function resolveRoute(rawCallsign, rawIcao24 = null) {
     adbResult?.aircraftType
   )
 
-  // ── 3. ENRICH / FALLBACK VIA ADSBDB + LIVE ADSB.FI + DOC8643 ────────────
+  // ── 3. ENRICH / FALLBACK VIA ADSBDB + HEXDB + LIVE ADSB.FI + DOC8643 ──────
   let adsbResult = null
-  if (!hasCompleteAeroDataBoxRoute) {
-    try {
-      adsbResult = await fetchAdsbDb(callsign || cleanIcao24, cleanIcao24)
-    } catch (err) {
-      console.warn(`[AeroSphere RouteResolver] ADSBdb fallback error for ${callsign || cleanIcao24}:`, err.message)
-    }
-  }
-
-  // If airframe metadata is still incomplete, check live adsb.fi Mode-S lookup (free, no key)
+  let hexResult = null
   let adsbFiAc = null
-  const missingAirframePre = !(
-    (adbResult?.registration || adsbResult?.registration || liveState?.registration) &&
-    (adbResult?.aircraftType || adsbResult?.aircraftType || liveState?.aircraftType) &&
-    (adbResult?.aircraftModel || adsbResult?.aircraftModel || liveState?.aircraftModel)
+  const needsLiveModeS = Boolean(
+    cleanIcao24 &&
+    !(liveState?.yearBuilt && liveState?.registeredOwner && (liveState?.iasKts != null || liveState?.mach != null))
   )
-  if (cleanIcao24 && missingAirframePre) {
-    adsbFiAc = await adsbFiProvider.fetchByIcao(cleanIcao24)
-    if (adsbFiAc) {
-      liveAircraftStore.upsertAircraft(adsbFiAc, 'adsb.fi')
-    }
+
+  const [adsbSettled, hexSettled, fiSettled] = await Promise.allSettled([
+    !hasCompleteAeroDataBoxRoute ? fetchAdsbDb(callsign || cleanIcao24, cleanIcao24) : Promise.resolve(null),
+    !hasCompleteAeroDataBoxRoute ? fetchHexDb(callsign, cleanIcao24) : Promise.resolve(null),
+    needsLiveModeS ? adsbFiProvider.fetchByIcao(cleanIcao24) : Promise.resolve(null),
+  ])
+
+  if (adsbSettled.status === 'fulfilled') adsbResult = adsbSettled.value
+  if (hexSettled.status === 'fulfilled') hexResult = hexSettled.value
+  if (fiSettled.status === 'fulfilled' && fiSettled.value) {
+    adsbFiAc = fiSettled.value
+    liveAircraftStore.upsertAircraft(adsbFiAc, 'adsb.fi')
   }
 
   // ── 4. MERGE GENUINE METADATA WITHOUT FABRICATION ─────────────────────────
   const fromLiveSchedule = Boolean(adbResult?.departureAirport && adbResult?.arrivalAirport)
-  let depData = adbResult?.departureAirport || adsbResult?.departureAirport || null
-  let stopoverAirport = adbResult?.stopoverAirport || adsbResult?.stopoverAirport || null
-  let arrData = adbResult?.arrivalAirport || adsbResult?.arrivalAirport || null
+  let depData = adbResult?.departureAirport || null
+  let stopoverAirport = adbResult?.stopoverAirport || null
+  let arrData = adbResult?.arrivalAirport || null
   let routeMismatch = false
 
-  // Verify static community (ADSBdb) routes against the aircraft's live position & heading
-  // so reassigned or swapped return-leg callsign entries never draw wrong cross-map routes.
-  if (!fromLiveSchedule && depData && arrData && liveState) {
-    const plausible = isCommunityRoutePlausible(depData, arrData, stopoverAirport, {
-      lat: liveState.lat,
-      lng: liveState.lng,
-      heading: liveState.heading,
-      speedKts: liveState.kinematics?.groundSpeedKts,
-    })
-    if (!plausible) {
-      routeMismatch = true
-      depData = null
-      stopoverAirport = null
-      arrData = null
+  // Try verified ADSBdb community route first, falling back to HexDB if ADSBdb is absent or off-corridor
+  if (!fromLiveSchedule) {
+    const candidates = []
+    if (adsbResult?.departureAirport && adsbResult?.arrivalAirport) {
+      candidates.push({
+        dep: adsbResult.departureAirport,
+        stopover: adsbResult.stopoverAirport || null,
+        arr: adsbResult.arrivalAirport,
+      })
+    }
+    if (hexResult?.departureAirport && hexResult?.arrivalAirport) {
+      candidates.push({
+        dep: hexResult.departureAirport,
+        stopover: hexResult.stopoverAirport || null,
+        arr: hexResult.arrivalAirport,
+      })
+    }
+
+    for (const candidate of candidates) {
+      if (liveState) {
+        const plausible = isCommunityRoutePlausible(candidate.dep, candidate.arr, candidate.stopover, {
+          lat: liveState.lat,
+          lng: liveState.lng,
+          heading: liveState.heading,
+          speedKts: liveState.kinematics?.groundSpeedKts,
+        })
+        if (!plausible) {
+          routeMismatch = true
+          continue
+        }
+      }
+      depData = candidate.dep
+      stopoverAirport = candidate.stopover
+      arrData = candidate.arr
+      routeMismatch = false
+      break
     }
   }
 
@@ -578,12 +710,14 @@ export async function resolveRoute(rawCallsign, rawIcao24 = null) {
     adbResult?.aircraftType ||
     adsbResult?.aircraftType ||
     adsbFiAc?.aircraftType ||
+    hexResult?.aircraftType ||
     liveState?.aircraftType ||
     null
   const aircraftModel =
     adbResult?.aircraftModel ||
     adsbResult?.aircraftModel ||
     adsbFiAc?.aircraftModel ||
+    hexResult?.aircraftModel ||
     liveState?.aircraftModel ||
     resolveAircraftType(aircraftType) ||
     null
@@ -591,8 +725,23 @@ export async function resolveRoute(rawCallsign, rawIcao24 = null) {
     adbResult?.registration ||
     adsbResult?.registration ||
     adsbFiAc?.registration ||
+    hexResult?.registration ||
     liveState?.registration ||
     null
+  const registeredOwner =
+    adsbFiAc?.registeredOwner ||
+    hexResult?.registeredOwner ||
+    liveState?.registeredOwner ||
+    null
+  const yearBuilt = adsbFiAc?.yearBuilt || liveState?.yearBuilt || null
+  const emitterCategory = adsbFiAc?.emitterCategory || liveState?.emitterCategory || null
+  const mach = adsbFiAc?.mach ?? liveState?.mach ?? null
+  const iasKts = adsbFiAc?.iasKts ?? liveState?.iasKts ?? null
+  const tasKts = adsbFiAc?.tasKts ?? liveState?.tasKts ?? null
+  const selectedAltitudeFt = adsbFiAc?.selectedAltitudeFt ?? liveState?.selectedAltitudeFt ?? null
+  const qnhHpa = adsbFiAc?.qnhHpa ?? liveState?.qnhHpa ?? null
+  const geoAltitudeFt = adsbFiAc?.geoAltitudeFt ?? liveState?.geoAltitudeFt ?? null
+  const nearestAirport = liveState ? findNearestCommercialAirport(liveState.lat, liveState.lng) : null
   const flightNumber = adbResult?.flightNumber || adsbResult?.flightNumber || liveState?.flightNumber || null
   const scheduledDeparture = adbResult?.scheduledDeparture || null
   const scheduledArrival = adbResult?.scheduledArrival || null
@@ -603,7 +752,7 @@ export async function resolveRoute(rawCallsign, rawIcao24 = null) {
     typeof arrData.lat === 'number' && typeof arrData.lng === 'number'
   )
 
-  const hasAirframeMetadata = Boolean(aircraftModel || aircraftType || registration || flightNumber)
+  const hasAirframeMetadata = Boolean(aircraftModel || aircraftType || registration || flightNumber || registeredOwner)
 
   let enrichmentStatus = 'no_record'
   if (isRouteComplete) {
@@ -615,8 +764,12 @@ export async function resolveRoute(rawCallsign, rawIcao24 = null) {
   }
 
   const dataSource = adbResult?.departureAirport || adbResult?.aircraftModel
-    ? (adsbResult?.hadAnyData || adsbFiAc ? 'aerodatabox+adsbdb' : 'aerodatabox')
-    : (adsbResult?.hadAnyData ? (adsbFiAc ? 'adsbdb+adsb.fi' : 'adsbdb') : (adsbFiAc || liveState?.registration ? 'adsb.fi' : 'none'))
+    ? (adsbResult?.hadAnyData || adsbFiAc || hexResult?.hadAnyData ? 'aerodatabox+community' : 'aerodatabox')
+    : ([
+        adsbResult?.hadAnyData ? 'adsbdb' : null,
+        hexResult?.hadAnyData ? 'hexdb' : null,
+        (adsbFiAc || liveState?.registration || liveState?.registeredOwner) ? 'adsb.fi' : null,
+      ].filter(Boolean).join('+') || 'none')
 
   const resolvedResponse = {
     callsign: callsign || rawCallsign || 'UNKNOWN',
@@ -629,6 +782,16 @@ export async function resolveRoute(rawCallsign, rawIcao24 = null) {
     aircraftModel,
     aircraftType,
     registration,
+    registeredOwner,
+    yearBuilt,
+    emitterCategory,
+    mach,
+    iasKts,
+    tasKts,
+    selectedAltitudeFt,
+    qnhHpa,
+    geoAltitudeFt,
+    nearestAirport,
     flightNumber,
     scheduledDeparture,
     scheduledArrival,

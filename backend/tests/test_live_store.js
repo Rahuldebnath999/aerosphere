@@ -13,7 +13,7 @@ async function runTestSuite() {
   console.log('============================================================\n')
 
   let passedCount = 0
-  const totalTests = 24
+  const totalTests = 25
 
   function recordPass(testNum, desc) {
     passedCount++
@@ -509,6 +509,45 @@ async function runTestSuite() {
   trackTestStore.removeAircraft('c1rc1e')
   assert.strictEqual(trackTestStore.getTrackHistory('c1rc1e').length, 0, 'Eviction cleans up detailed track buffer')
   recordPass(24, 'Detailed server-side trackStore captures full circles while keeping SSE positionHistory bounded')
+
+  // ------------------------------------------------------------------------
+  // TEST 25: Rich Mode-S avionics/owner telemetry preserves cleanly on store updates
+  // ------------------------------------------------------------------------
+  const richAc = trackTestStore.upsertAircraft({
+    icao24: 'ab1644',
+    callsign: 'UAL1235',
+    lat: 36.2,
+    lng: -115.2,
+    altitude: 7772,
+    speed: 190,
+    registeredOwner: 'UNITED AIRLINES INC',
+    yearBuilt: '1998',
+    emitterCategory: 'A3',
+    mach: 0.72,
+    iasKts: 270,
+    tasKts: 420,
+    selectedAltitudeFt: 28000,
+    qnhHpa: 1012.8,
+    lastSeen: Date.now(),
+  }, 'adsb.fi')
+  assert.strictEqual(richAc.registeredOwner, 'UNITED AIRLINES INC')
+  assert.strictEqual(richAc.yearBuilt, '1998')
+  assert.strictEqual(richAc.mach, 0.72)
+  assert.strictEqual(richAc.selectedAltitudeFt, 28000)
+  // Subsequent OpenSky position-only scan preserves previously learned owner/yearBuilt/mach cleanly
+  const updatedRich = trackTestStore.upsertAircraft({
+    icao24: 'ab1644',
+    callsign: 'UAL1235',
+    lat: 36.25,
+    lng: -115.25,
+    altitude: 7850,
+    speed: 195,
+    lastSeen: Date.now() + 2000,
+  }, 'opensky')
+  assert.strictEqual(updatedRich.registeredOwner, 'UNITED AIRLINES INC')
+  assert.strictEqual(updatedRich.yearBuilt, '1998')
+  assert.strictEqual(updatedRich.iasKts, 270)
+  recordPass(25, 'Rich Mode-S airframe owner, build year, Mach/IAS/TAS, MCP alt & QNH preserved across updates')
 
   // Teardown all instances, intervals, and listeners
   trackTestStore.removeAllListeners()

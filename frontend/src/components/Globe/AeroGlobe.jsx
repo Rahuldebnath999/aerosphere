@@ -47,6 +47,19 @@ import {
   getAllAirports,
   subscribe as subscribeAirports,
 } from '../../services/airportStore'
+import {
+  computeRouteTelemetry,
+  findNearestAirport,
+  formatAviationAltitude,
+  formatAviationSpeed,
+  formatAviationVertical,
+  formatDurationCompact,
+  formatEmitterCategory,
+  formatHeadingWithCompass,
+  formatNearestAirportLabel,
+  formatSignedCoords,
+  formatSquawkWithMeaning,
+} from '../../utils/flightIntelUtils'
 
 /*
 |--------------------------------------------------------------------------
@@ -1123,40 +1136,44 @@ export default function AeroGlobe({
             </div>
           )}
 
-          {/* Flight Progress Bar (when scheduled departure & arrival exist) */}
+          {/* Flight Progress Bar (scheduled times when available, or live great-circle route progress) */}
           {!selectedFlight.isAirport && (() => {
-            const depTime = selectedFlight.scheduledDeparture ? new Date(selectedFlight.scheduledDeparture).getTime() : null
-            const arrTime = selectedFlight.scheduledArrival ? new Date(selectedFlight.scheduledArrival).getTime() : null
-            const now = Date.now()
+            const rt = computeRouteTelemetry(selectedFlight)
+            if (!rt) return null
 
-            if (depTime && arrTime && arrTime > depTime) {
-              const totalDuration = arrTime - depTime
-              const elapsed = Math.max(0, now - depTime)
-              const pct = Math.min(100, Math.max(0, Math.round((elapsed / totalDuration) * 100)))
-              const elapsedMins = Math.round(elapsed / 60000)
-              const remainingMins = Math.max(0, Math.round((arrTime - now) / 60000))
-
-              return (
-                <div style={{
-                  marginBottom: 18, padding: '12px 14px', borderRadius: 12,
-                  background: isSolidLight ? '#F6F6F4' : 'rgba(0, 212, 255, 0.05)',
-                  border: isSolidLight ? '1px solid #D0D0CE' : '1px solid rgba(0, 212, 255, 0.15)',
-                }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                    <span style={{ fontFamily: 'var(--font-heading)', fontSize: 10.5, fontWeight: 600, letterSpacing: '0.07em', opacity: isSolidLight ? 1 : 0.65, color: isSolidLight ? '#222222' : undefined, textTransform: 'uppercase' }}>Flight Progress</span>
-                    <span style={{ fontSize: 12, fontWeight: 600, color: isSolidLight ? '#000000' : '#00FF99', fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}>{pct}%</span>
-                  </div>
-                  <div style={{ width: '100%', height: 4, borderRadius: 999, background: isSolidLight ? '#D0D0CE' : 'rgba(255,255,255,0.1)', overflow: 'hidden', position: 'relative' }}>
-                    <div style={{ width: `${pct}%`, height: '100%', background: isSolidLight ? '#000000' : 'linear-gradient(90deg, #00D4FF, #00FF99)', transition: 'width 0.5s ease' }} />
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8, fontSize: 10.5, opacity: isSolidLight ? 1 : 0.58, color: isSolidLight ? '#222222' : undefined, fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}>
-                    <span>Elapsed: {Math.floor(elapsedMins / 60)}h {elapsedMins % 60}m</span>
-                    <span>Remaining: {Math.floor(remainingMins / 60)}h {remainingMins % 60}m</span>
-                  </div>
+            return (
+              <div style={{
+                marginBottom: 18, padding: '12px 14px', borderRadius: 12,
+                background: isSolidLight ? '#F6F6F4' : 'rgba(0, 212, 255, 0.05)',
+                border: isSolidLight ? '1px solid #D0D0CE' : '1px solid rgba(0, 212, 255, 0.15)',
+              }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                  <span style={{ fontFamily: 'var(--font-heading)', fontSize: 10.5, fontWeight: 600, letterSpacing: '0.07em', opacity: isSolidLight ? 1 : 0.65, color: isSolidLight ? '#222222' : undefined, textTransform: 'uppercase' }}>
+                    {rt.isScheduled ? 'Flight Progress' : 'Route Distance Progress'}
+                  </span>
+                  <span style={{ fontSize: 12, fontWeight: 600, color: isSolidLight ? '#000000' : '#00FF99', fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}>{rt.pct}%</span>
                 </div>
-              )
-            }
-            return null
+                <div style={{ width: '100%', height: 4, borderRadius: 999, background: isSolidLight ? '#D0D0CE' : 'rgba(255,255,255,0.1)', overflow: 'hidden', position: 'relative' }}>
+                  <div style={{ width: `${rt.pct}%`, height: '100%', background: isSolidLight ? '#000000' : 'linear-gradient(90deg, #00D4FF, #00FF99)', transition: 'width 0.5s ease' }} />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8, fontSize: 10.5, opacity: isSolidLight ? 1 : 0.58, color: isSolidLight ? '#222222' : undefined, fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}>
+                  {rt.isScheduled ? (
+                    <>
+                      <span>Elapsed: {formatDurationCompact(rt.elapsedMins)}</span>
+                      <span>Remaining: {formatDurationCompact(rt.remainingMins)}</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Flown: {rt.coveredDistanceKm?.toLocaleString('en-US')} km</span>
+                      <span>
+                        Left: {rt.remainingDistanceKm?.toLocaleString('en-US')} km
+                        {rt.estimatedRemainingMins != null ? ` (~${formatDurationCompact(rt.estimatedRemainingMins)})` : ''}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+            )
           })()}
 
           {/* Info grid */}
@@ -1215,6 +1232,23 @@ export default function AeroGlobe({
                 color: isSolidLight ? '#000000' : darkColor,
               })
 
+              const nearestAirportInfo = selectedFlight.nearestAirport || findNearestAirport(selectedFlight.lat, selectedFlight.lng, getAllAirports())
+              const routeTelemetry = computeRouteTelemetry(selectedFlight)
+              const airspeedParts = []
+              if (selectedFlight.iasKts != null) airspeedParts.push(`${selectedFlight.iasKts} kt IAS`)
+              if (selectedFlight.tasKts != null) airspeedParts.push(`${selectedFlight.tasKts} kt TAS`)
+              if (selectedFlight.mach != null) airspeedParts.push(`M ${Number(selectedFlight.mach).toFixed(2)}`)
+              const showDistinctOwner = Boolean(
+                selectedFlight.registeredOwner &&
+                (!selectedFlight.airline ||
+                  selectedFlight.registeredOwner.toLowerCase() !== selectedFlight.airline.toLowerCase())
+              )
+              const builtYearNum = selectedFlight.yearBuilt ? Number(selectedFlight.yearBuilt) : NaN
+              const currentYearNum = new Date().getFullYear()
+              const airframeAgeLabel = Number.isFinite(builtYearNum) && builtYearNum > 1950 && builtYearNum <= currentYearNum
+                ? `${builtYearNum} (${currentYearNum - builtYearNum} yrs)`
+                : null
+
               return (
                 <>
                   {/* ── SECTION 1: LIVE TELEMETRY ──────────────────────────── */}
@@ -1226,13 +1260,30 @@ export default function AeroGlobe({
                   </div>
 
                   <Info title='Callsign'     value={selectedFlight.callsign && selectedFlight.callsign !== 'UNKNOWN' ? selectedFlight.callsign : 'Not provided'} />
-                  <Info title='ICAO24'       value={selectedFlight.icao24 || 'Not provided'} />
-                  <Info title='Altitude'     value={selectedFlight.altitude != null ? `${Math.round(selectedFlight.altitude).toLocaleString('en-US')} ft` : 'No data'} />
-                  <Info title='Speed'        value={selectedFlight.speed != null ? `${Math.round(selectedFlight.speed)} km/h` : 'No data'} />
-                  <Info title='Heading'      value={selectedFlight.heading != null ? `${Math.round(selectedFlight.heading)}°` : 'No data'} />
-                  <Info title='Vertical'     value={selectedFlight.vertical_rate != null ? `${selectedFlight.vertical_rate > 0 ? '↑ ' : selectedFlight.vertical_rate < 0 ? '↓ ' : '→ '}${Math.abs(Math.round(selectedFlight.vertical_rate))} m/s` : 'No data'} />
-                  <Info title='Squawk'       value={selectedFlight.squawk || 'Not provided'} />
+                  <Info title='ICAO24'       value={selectedFlight.icao24 ? selectedFlight.icao24.toUpperCase() : 'Not provided'} />
+                  <Info title='Altitude'     value={formatAviationAltitude(selectedFlight.altitude, selectedFlight.on_ground)} />
+                  <Info title='Ground Speed' value={formatAviationSpeed(selectedFlight.speed)} />
+                  <Info title='Heading'      value={formatHeadingWithCompass(selectedFlight.heading)} />
+                  <Info title='Vertical'     value={formatAviationVertical(selectedFlight.vertical_rate)} />
+                  <Info title='Coordinates'  value={formatSignedCoords(selectedFlight.lat, selectedFlight.lng)} />
+                  <Info title='Squawk'       value={formatSquawkWithMeaning(selectedFlight.squawk)} />
+                  {selectedFlight.selectedAltitudeFt != null && (
+                    <Info title='Target Alt (MCP)' value={`${selectedFlight.selectedAltitudeFt.toLocaleString('en-US')} ft`} />
+                  )}
+                  {airspeedParts.length > 0 && (
+                    <Info title='Airspeed' value={airspeedParts.join(' · ')} />
+                  )}
+                  {selectedFlight.qnhHpa != null && (
+                    <Info title='Altimeter (QNH)' value={`${selectedFlight.qnhHpa} hPa`} />
+                  )}
                   <Info title='Status'       value={selectedFlight.on_ground ? 'ON GROUND' : 'AIRBORNE'} color={selectedFlight.on_ground ? '#ffcc00' : '#00FF99'} />
+                  {nearestAirportInfo && (
+                    <Info
+                      title='Nearest Airport'
+                      value={formatNearestAirportLabel(nearestAirportInfo)}
+                      style={isMobile ? { gridColumn: '1 / -1' } : { gridColumn: 'span 2' }}
+                    />
+                  )}
                   {(() => {
                     const trailCount = getTrailPoints(selectedFlight.icao24 || selectedFlight.id).length
                     if (trailCount > 1) {
@@ -1247,15 +1298,18 @@ export default function AeroGlobe({
                     return null
                   })()}
 
-                  {/* ── SECTION 2: ENRICHED METADATA ────────────────────────── */}
+                  {/* ── SECTION 2: AIRCRAFT & OPERATOR ─────────────────────── */}
                   <div style={sectionHeaderStyle(10)}>
-                    <span style={sectionTitleStyle}>Enriched Metadata</span>
+                    <span style={sectionTitleStyle}>Aircraft &amp; Operator</span>
                     <span style={sectionPillStyle(enrichmentBadge.bg, enrichmentBadge.color)}>
                       {enrichmentBadge.label}
                     </span>
                   </div>
 
                   <Info title='Airline'      value={selectedFlight.airline || 'Unassigned'} color={selectedFlight.airline ? '#00FFD1' : 'rgba(255,255,255,0.45)'} />
+                  {showDistinctOwner && (
+                    <Info title='Registered Owner' value={selectedFlight.registeredOwner} />
+                  )}
                   <Info
                     title='Flight No'
                     value={selectedFlight.flightNumber || getEnrichmentFallback(selectedFlight)}
@@ -1273,8 +1327,11 @@ export default function AeroGlobe({
                     title='Aircraft Model'
                     value={selectedFlight.aircraftModel || getEnrichmentFallback(selectedFlight)}
                   />
+                  {airframeAgeLabel && (
+                    <Info title='Airframe Built' value={airframeAgeLabel} />
+                  )}
                   <Info title='Country'      value={selectedFlight.origin_country || selectedFlight.country || 'Not provided'} />
-                  <Info title='Category'     value={selectedFlight.aircraftCategory || 'Commercial'} color='#00D4FF' />
+                  <Info title='Category'     value={formatEmitterCategory(selectedFlight.emitterCategory, selectedFlight.aircraftCategory)} color='#00D4FF' />
 
                   {/* ── SECTION 3: ROUTE & SCHEDULE ─────────────────────────── */}
                   <div style={sectionHeaderStyle(10)}>
@@ -1298,6 +1355,12 @@ export default function AeroGlobe({
                     color={selectedFlight.routeStatus === 'available' ? '#00FF99' : (selectedFlight.routeLoading ? '#00D4FF' : 'rgba(255,255,255,0.45)')}
                     style={isMobile ? { gridColumn: '1 / -1' } : undefined}
                   />
+                  {routeTelemetry?.totalDistanceKm != null && (
+                    <Info
+                      title='Route Distance'
+                      value={`${routeTelemetry.totalDistanceKm.toLocaleString('en-US')} km · ${routeTelemetry.totalDistanceNm?.toLocaleString('en-US')} nm`}
+                    />
+                  )}
                   <Info
                     title='Departure'
                     value={
@@ -1305,14 +1368,14 @@ export default function AeroGlobe({
                         ? `${selectedFlight.departureAirport.name} (${selectedFlight.departureAirport.iata || selectedFlight.departureAirport.icao})`
                         : getEnrichmentFallback(selectedFlight, { isRouteField: true })
                     }
-                    style={isMobile ? { gridColumn: '1 / -1' } : undefined}
+                    style={isMobile ? { gridColumn: '1 / -1' } : { gridColumn: 'span 2' }}
                   />
                   {selectedFlight.stopoverAirport && (
                     <Info
                       title='Stopover Airport'
                       value={`${selectedFlight.stopoverAirport.name} (${selectedFlight.stopoverAirport.iata || selectedFlight.stopoverAirport.icao})${selectedFlight.stopoverAirport.city ? `, ${selectedFlight.stopoverAirport.city}` : ''}`}
                       color='#FFB800'
-                      style={isMobile ? { gridColumn: '1 / -1' } : undefined}
+                      style={isMobile ? { gridColumn: '1 / -1' } : { gridColumn: 'span 2' }}
                     />
                   )}
                   <Info
@@ -1322,7 +1385,7 @@ export default function AeroGlobe({
                         ? `${selectedFlight.arrivalAirport.name} (${selectedFlight.arrivalAirport.iata || selectedFlight.arrivalAirport.icao})`
                         : getEnrichmentFallback(selectedFlight, { isRouteField: true })
                     }
-                    style={isMobile ? { gridColumn: '1 / -1' } : undefined}
+                    style={isMobile ? { gridColumn: '1 / -1' } : { gridColumn: 'span 2' }}
                   />
                   {selectedFlight.scheduledDeparture ? (
                     <Info title='Scheduled Dep' value={new Date(selectedFlight.scheduledDeparture).toUTCString().slice(17, 22) + ' UTC'} />
@@ -1334,6 +1397,12 @@ export default function AeroGlobe({
                   )}
                   {selectedFlight.scheduledArrival ? (
                     <Info title='Scheduled Arr' value={new Date(selectedFlight.scheduledArrival).toUTCString().slice(17, 22) + ' UTC'} />
+                  ) : routeTelemetry?.estimatedArrivalUtc ? (
+                    <Info
+                      title='Est. Arrival'
+                      value={`~${routeTelemetry.estimatedArrivalUtc} (${formatDurationCompact(routeTelemetry.estimatedRemainingMins)})`}
+                      color='#00D4FF'
+                    />
                   ) : (
                     <Info
                       title='Scheduled Arr'
